@@ -86,6 +86,28 @@ class SeenTruncationTest(unittest.TestCase):
     def _read(self, kind, day=None, limit=None):
         return self.events if day == time.strftime("%Y-%m-%d", time.localtime(self.now)) else []
 
+    def test_over_3000_window_events_are_all_remembered(self):
+        """窗口内事件超过 3000 条时，已读名单要保留整窗事件，不能丢一条后下一拍重放。"""
+        import mood, desire
+        events = [{"op": "home_decline", "at": self.now, "event_id": "ev-%05d" % i}
+                  for i in range(3001)]
+        with tempfile.TemporaryDirectory() as d,                 mock.patch.object(mood, "STATE", os.path.join(d, "mood.json")),                 mock.patch.object(mood.L, "read", side_effect=lambda kind, day=None, limit=None: events if day == time.strftime("%Y-%m-%d", time.localtime(self.now)) else []):
+            mood._write(mood.BASE, self.now, [])
+            v1 = mood.tick(self.now)
+            st = json.load(open(mood.STATE, encoding="utf-8"))
+            self.assertEqual(len(st["seen"]), 3001)
+            self.assertEqual(mood.tick(self.now), v1)
+            self.assertEqual(len(json.load(open(mood.STATE, encoding="utf-8"))["seen"]), 3001)
+        with tempfile.TemporaryDirectory() as d,                 mock.patch.object(desire, "STATE", os.path.join(d, "desire.json")),                 mock.patch.object(desire.L, "read", side_effect=lambda kind, day=None, limit=None: events if day == time.strftime("%Y-%m-%d", time.localtime(self.now)) else []):
+            conf = json.load(open(desire.CONF, encoding="utf-8"))["desires"]
+            desire._write(desire.STATE, {"updated": self.now, "seen": [],
+                                         "levels": {str(x["id"]): 3.0 for x in conf}})
+            desire.tick(self.now)
+            st = json.load(open(desire.STATE, encoding="utf-8"))
+            self.assertEqual(len(st["seen"]), 3001)
+            lv = desire.tick(self.now)[1]
+            self.assertEqual(len(json.load(open(desire.STATE, encoding="utf-8"))["seen"]), 3001)
+
     def test_mood_event_counts_once(self):
         import mood
         with tempfile.TemporaryDirectory() as d, \
@@ -117,7 +139,8 @@ class IdentityFloorTest(unittest.TestCase):
         import brain
         for bad in ("我是一个助手。", "我叫小明。", "我今年5岁啦。", "你闭嘴！"):
             self.assertTrue(brain.identity_issue(bad), bad)
-        for ok in ("我叫小鲸呀～", "我叫鲸鲸！", "我叫主人好几次了。", "我叫你呀。", "我两岁啦～"):
+        for ok in ("我叫小鲸呀～", "我叫鲸鲸！", "我叫主人好几次了。", "我叫你呀。", "我两岁啦～",
+                   "我叫姐姐。", "我叫她过来。", "我叫醒主人。"):
             self.assertFalse(brain.identity_issue(ok), ok)
 
     def test_strip_keeps_the_good_sentence(self):

@@ -1193,6 +1193,18 @@ class HomeTest(unittest.TestCase):
         HW.sync_chat_scene(now + 11, speaker="主人", user="（抱抱）", reply="呜……",
                            action_text="（抱抱）", event_ops=("pet",))
         self.assertEqual(st()["doing"], "被抱抱")
+        # 对象/别人作主语不算她在做；请求句不算已接触；主人放东西不清她手里的
+        self.assertIsNone(HW._scene_fact_from("小黄鸭在篮子里"))
+        self.assertIsNone(HW._scene_fact_from("主人坐在门口"))
+        self.assertIsNone(HW._scene_fact_from("主人说蓝石头在窗边"))
+        self.assertEqual((HW._scene_fact_from("去窗边画张画") or {}).get("key"), "draw")
+        self.assertEqual(HW._scene_hold_from("主人把蓝石头放在架子上"), ("", False))
+        self.assertEqual(HW._scene_hold_from("我没把石头放下"), ("", False))
+        self.assertEqual(HW._scene_hold_from("我把蓝石头放在架子上了"), ("", True))
+        self.assertEqual(HW._scene_contact_doing("（抱抱）"), "被抱抱")
+        self.assertEqual(HW._scene_contact_doing("（伸手）要抱抱～"), "")
+        self.assertEqual(HW._scene_contact_doing("抱抱我"), "")
+        self.assertEqual(HW._scene_contact_doing("姐姐摸摸我的头，头发湿湿的"), "被摸摸")
 
     def test_chat_draw_changes_scene_to_drawing(self):
         now = time.mktime((2026, 12, 15, 12, 0, 0, 0, 0, -1))

@@ -1000,7 +1000,7 @@ def add_fact(text, place=None, doing=None, emotion=None, emotion_i=None,
     if not text:
         raise ValueError("empty fact")
     ttl_min = _float(ttl_min, 0)
-    ttl = int(ttl_min * 60) if 0 < ttl_min < float("inf") else 0
+    ttl = max(1, int(round(ttl_min * 60))) if 0 < ttl_min < float("inf") else 0
     ttl = ttl or MANUAL_FACT_TTL
     place = str(place or "").strip()
     if place and place not in PLACES:
@@ -1769,7 +1769,7 @@ _SCENE_CLAUSE_RE = re.compile(r"[^，,。！？!?；;\n～~]+")
 _SCENE_SKIP_RE = re.compile(
     r"想|打算|准备|等会儿?|待会儿?|一会儿|明天|下次|以后|如果|要是|希望|梦|梦见|"
     r"昨天|刚才|以前|之前|上次|小时候|好不好|要不要|能不能|可不可以|行不行|"
-    r"[?？]|吗|什么|哪|谁|别|不要|不想|不去|不玩|不洗|没在|不在|没有|不同意|怕")
+    r"[?？]|吗|什么|哪|谁|别|不要|不想|不去|不玩|不洗|没|未|不在|没有|不同意|怕")
 _SCENE_LAMP_OFF_RE = re.compile(r"关灯|灯关了|把灯关|关掉灯|熄灯|灯灭了")
 _SCENE_LAMP_ON_RE = re.compile(r"开灯|灯开了|把灯打开|按亮灯|灯亮了|亮灯|开灯")
 _SCENE_HOLD_CUE_RE = re.compile(
@@ -1800,7 +1800,7 @@ _CHAT_SCENE_RULES = [
     ("peek", "篮子", "探出头", None, False, 90,
      re.compile(r"探出(?:半个)?(?:头|脑袋)|从篮子.{0,4}(?:探|看)")),
     ("draw", "水里", "画画", "蜡笔", True, 300,
-     re.compile(r"画画|画画儿|涂色|用蜡笔|拿蜡笔|画了(?:个|一张)?")),
+     re.compile(r"画(?:张|幅|个|一张)?画|画画儿|涂色|用蜡笔|拿蜡笔|画了(?:个|一张)?")),
     ("chase", "水里", "追光斑", None, False, 120, re.compile(r"追光斑|追着光斑|光斑")),
     ("dig", "水里", "翻缸底", None, False, 150,
      re.compile(r"翻缸底|缸底.{0,4}(?:翻|挖|找吃的)|找吃的")),
@@ -1850,9 +1850,18 @@ def _scene_clause_ok(c):
     return bool(c) and not _SCENE_SKIP_RE.search(c)
 
 
+def _scene_subject_other(c):
+    """这句的主语是玩具/物件/别人（且不是在带她）时，不能当成她自己的状态。"""
+    if re.match(r"^(?:小黄鸭|小黄|鸭子|蓝石?头?|白?贝壳|贝壳|石头|圆石|半片叶子|积木|蓝?球|蜡笔|架子|玩具|主人|姐姐)"
+                r"(?=说|坐|站|在|躺|放|拿|抱|把|给|睡|待|来|去|回|到|玩)", c or ""):
+        if not re.search(r"(?:带你|抱你|陪你|给你|带小鲸|抱小鲸|把你|把小鲸)", c or ""):
+            return True
+    return False
+
+
 def _scene_fact_from(text):
     for c in _scene_clauses(text):
-        if not _scene_clause_ok(c):
+        if not _scene_clause_ok(c) or _scene_subject_other(c):
             continue
         for key, place, doing, holding, set_hold, secs, rx in _CHAT_SCENE_RULES:
             if rx.search(c):
@@ -1867,6 +1876,11 @@ def _scene_hold_from(text):
         if not _scene_clause_ok(c):
             continue
         if _SCENE_HOLD_CLEAR_RE.search(c):
+            # 只有她自己放下才算；主人/姐姐把东西放架子不算清空她的手里
+            if re.search(r"主人|姐姐|他|她", c) and not re.search(r"我|小鲸|鲸鲸", c):
+                continue
+            if not re.search(r"我|小鲸|鲸鲸|把|放下|收起来|收好", c):
+                continue
             return "", True
         if _SCENE_HOLD_CUE_RE.search(c):
             for canon, rx in _SCENE_HOLD_OBJECTS:
@@ -1876,7 +1890,7 @@ def _scene_hold_from(text):
 
 
 def _reply_refuses_scene(reply):
-    return bool(re.search(r"不要|不想|不去|不玩|不洗|才不|别|没在|不在|不同意|怕|想先", reply or ""))
+    return bool(re.search(r"不要|不想|不去|不玩|不洗|才不|别|没在|不在|不同意|怕|想先|等会儿?|待会儿?|一会儿|明天|下次|晚点", reply or ""))
 
 
 def _scene_contact_doing(text):
@@ -1884,7 +1898,9 @@ def _scene_contact_doing(text):
     c = " ".join(cs)
     if not c:
         return ""
-    if re.search(r"石头|小黄鸭|小黄|鸭子|玻璃|泡泡|架子|玩具|积木|水花|门|头发|洗澡|浴盆|浴缸", c):
+    if re.search(r"石头|小黄鸭|小黄|鸭子|玻璃|泡泡|架子|玩具|积木|水花|门|洗澡|浴盆|浴缸", c):
+        return ""
+    if re.search(r"(?:要|想|求|来|给)抱|抱(?:抱)?我|想摸|要摸|求摸", c):
         return ""
     if re.search(r"抱(?:着|住|紧|起|起来|抱)?", c):
         return "被抱抱"

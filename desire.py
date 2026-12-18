@@ -72,10 +72,14 @@ def _compute(now):
             if abs(lv - levels[did]) > 1e-6:
                 levels[did] = lv
                 changed = True
-    seen = dict.fromkeys(st.get("seen") or [])   # 当有序集合用：截断时丢最早记的，不能按编号字典序丢
+    seen = dict.fromkeys(st.get("seen") or [])
+    window = []   # 只记当前时间窗里真实读到的事件，名单不设 3000 上限，避免丢掉的事件下一拍重放
     for e in _events(now=now):
         eid = e.get("event_id")
-        if not eid or eid in seen:
+        if not eid:
+            continue
+        window.append(eid)
+        if eid in seen:
             continue
         op = e.get("op")
         forced_bath = op == "home_bath" and (bool(e.get("forced")) or e.get("her_stance") == "refuse")
@@ -100,14 +104,14 @@ def _compute(now):
             changed = True
         seen[eid] = None
         changed = True
-    return desires, levels, seen, changed
+    return desires, levels, list(dict.fromkeys(window)), changed
 
 
 def tick(now=None):
     now = now or time.time()
     desires, levels, seen, changed = _compute(now)
     if changed:
-        _write(STATE, {"updated": now, "seen": list(seen)[-3000:],
+        _write(STATE, {"updated": now, "seen": list(seen),
                        "levels": {k: round(v, 3) for k, v in levels.items()}})
     return desires, levels
 

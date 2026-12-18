@@ -316,7 +316,7 @@ def _day_for_consolidate(now, asleep):
     h = time.localtime(now).tm_hour
     if h >= 20 or (asleep and h >= 18):
         return day_key(now)
-    if asleep and h < 6:
+    if h < 6:
         return day_key(now - 8 * 3600)
     return ""
 

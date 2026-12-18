@@ -340,7 +340,9 @@ def identity_issue(text):
     issues = []
     if re.search(r"(AI|人工智能|语言模型|大模型|机器人|助手|模型)", t):
         issues.append("不能自称AI、模型或助手")
-    m = re.search(r"我(?:的名字)?叫(?!小鲸|鲸鲸|你|主人|了|不)([\u4e00-\u9fff]{1,4})(?=[，。！？!?～~…、\s]|$)", t)
+    m = re.search(r"我(?:的名字)?叫(?!小鲸|鲸鲸|你|我|他|她|它|主人|姐姐|哥哥|妹妹|弟弟|"
+                  r"醒|来|过去|过来|回|车|外卖|饭|什么|啥|谁|不|了|着|起|到|一声)"
+                  r"([\u4e00-\u9fff]{1,4})(?=[，。！？!?～~…、\s]|$)", t)
     if m:
         issues.append("你的名字是小鲸")
     m = re.search(r"我(?:今年)?([0-9一二两三四五六七八九十]{1,2})岁", t)
@@ -585,8 +587,16 @@ _FULL_FOOD_ASK_RE = re.compile(
 
 
 def asks_food_when_full(text):
-    """肚子很饱时，这句话是不是还在要饭/喊饿（“不饿/吃饱啦/刚吃完”不算）。"""
-    return bool(_FULL_FOOD_ASK_RE.search(text or ""))
+    """肚子很饱时，这句话是不是还在要饭/喊饿（“不饿/吃饱啦/刚吃完/不要喂我”不算）。"""
+    for c in re.split(r"[，,。！？!?；;\n～~]+", str(text or "")):
+        c = c.strip()
+        if not c:
+            continue
+        if re.search(r"(?:不|别|没|甭|勿)[^，。！？]{0,3}(?:想|要|吃|喂|饿|用|给)|不想|不要|别喂|不用|不吃|不饿|没饿|不想要", c):
+            continue
+        if _FULL_FOOD_ASK_RE.search(c):
+            return True
+    return False
 
 
 def full_feed_issue(text, sat=None, op="message"):
@@ -1170,10 +1180,6 @@ def do_turn(user_text, sight="", channel="", play=None):
                 text = DR.reply_line(colors=_cols, avoid=list(prev_asst[-2:]) + ([text] if text else []))
     except Exception:
         pass
-    try:
-        SV.notice_reply(text, now, user=query)
-    except Exception:
-        pass
     # 前面每次重说都可能又越线，落盘和送出前再守一次身份底线
     idn = identity_issue(text)
     if idn:
@@ -1184,6 +1190,10 @@ def do_turn(user_text, sight="", channel="", play=None):
             text = strip_identity(text)
         if not CJK_RE.search(text or ""):
             text = fallback_reply(op, bool(action_text), speaker)
+    try:
+        SV.notice_reply(text, now, user=query)
+    except Exception:
+        pass
     if "return" in event_ops:
         close_concern(out, 1, "he_returned", "return")
     persist_episodes(out)
@@ -1218,8 +1228,9 @@ def do_turn(user_text, sight="", channel="", play=None):
                                   who=speaker, done=True)
             elif bm == "start" and not HW.bath_line_refuses(text):
                 HW.sync_chat_bath(now, verb="主人带你去洗澡，你进了浴盆", who="主人")
-            HW.sync_chat_scene(now, speaker=speaker, user=content, reply=text,
-                               action_text=action_text, event_ops=event_ops)
+            if not trace_url:
+                HW.sync_chat_scene(now, speaker=speaker, user=content, reply=text,
+                                   action_text=action_text, event_ops=event_ops)
     except Exception:
         pass
     return {"text": text, "op": op, "pending": pending, "desire": dline,

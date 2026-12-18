@@ -589,6 +589,7 @@ class Handler(BaseHTTPRequestHandler):
             name = None
         if name in ("127.0.0.1", "localhost", "::1"):
             return True
+        self._drain_body()
         self._send(403, json.dumps({"error": "bad host"}, ensure_ascii=False))
         return False
 
@@ -701,6 +702,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, json.dumps({"path": path}, ensure_ascii=False))
 
     def do_HEAD(self):
+        if not self._host_ok():
+            return
         p = self.path.split("?")[0]
         if p == "/":
             self._head_file(os.path.join(HERE, "static", "home.html"), "text/html; charset=utf-8")
@@ -723,18 +726,48 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, "not found", "text/plain")
 
+    def _drain_body(self, limit=65536):
+        """拒绝写请求前先读掉小请求体，否则 Windows 客户端可能收到 RST 而不是 403。"""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return
+        if 0 < n <= limit:
+            try:
+                self.rfile.read(n)
+            except Exception:
+                pass
+        elif n > limit:
+            self.close_connection = True
+
+    @staticmethod
+    def _origin_matches_host(origin, host):
+        try:
+            o = urllib.parse.urlsplit(origin)
+            h = urllib.parse.urlsplit("//" + host)
+            if not o.hostname or not h.hostname:
+                return False
+            op = o.port or (443 if o.scheme == "https" else 80)
+            hp = h.port or 80
+            return o.hostname.lower() == h.hostname.lower() and op == hp
+        except ValueError:
+            return False
+
     def _play_guard(self):
         if self.client_address[0] not in ("127.0.0.1", "::1"):
+            self._drain_body()
             self._send(403, json.dumps({"error": "local only"}, ensure_ascii=False))
             return False
         origin = self.headers.get("Origin")
         if origin:
             host = self.headers.get("Host") or ""
-            if not host or origin.split("://", 1)[-1] != host:
+            if not host or not self._origin_matches_host(origin, host):
+                self._drain_body()
                 self._send(403, json.dumps({"error": "bad origin"}, ensure_ascii=False))
                 return False
         site = self.headers.get("Sec-Fetch-Site")
         if site and site not in ("same-origin", "none"):
+            self._drain_body()
             self._send(403, json.dumps({"error": "cross-site"}, ensure_ascii=False))
             return False
         return True

@@ -687,7 +687,7 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
         lines.append("你记得（%s）：主人还没到缸边来过。" % label)
         return lines, "never", {"route": "visit", "n": 0}
     if (any(k in u for k in ACT_Q) and any(k in u for k in ("在家", "家里", "缸", "刚才", "刚刚", "今天", "昨天", "前天", "做什么"))
-            and not re.search(r"(?:想|要|打算|准备)(?:玩|做|干)什么|(?:玩|做|干)什么(?:好|呢|呀|吗)?[？?]?$", u)):
+            and not re.search(r"(?:想|要|打算|准备)(?:玩|做|干)什么|(?:玩|做|干)什么(?:好|呢)[？?]?$", u)):
         day, label = _pick_day(u, now)
         mine = [r for r in rows if r.get("day") == day
                 and r.get("kind") in ("play", "act", "talk", "pet", "feed", "bath", "draw", "note", "fact")

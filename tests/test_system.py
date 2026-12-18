@@ -1714,6 +1714,8 @@ class SpeakerFixTest(unittest.TestCase):
         self.assertEqual(brain.full_feed_issue("不饿了，刚刚吃完大白饭了～", 99, "message"), [])
         self.assertEqual(brain.full_feed_issue("不要白饭，谢谢。", 99, "message"), [])
         self.assertEqual(brain.full_feed_issue("吃饱啦～", 99, "message"), [])
+        for t in ("不想吃", "不要喂我", "别喂我", "不想要白饭"):
+            self.assertFalse(brain.asks_food_when_full(t), t)
 
     def test_day_consolidate_target_timing(self):
         import life_tick as LT
@@ -1725,6 +1727,7 @@ class SpeakerFixTest(unittest.TestCase):
         self.assertEqual(LT._day_for_consolidate(at(19), True), "2026-12-18")
         self.assertEqual(LT._day_for_consolidate(at(20), False), "2026-12-18")
         self.assertEqual(LT._day_for_consolidate(at(23), False), "2026-12-18")
+        self.assertEqual(LT._day_for_consolidate(at(2), False), "2026-12-17")
 
     def test_bath_chat_mode_and_refusal(self):
         import brain, home_world as HW

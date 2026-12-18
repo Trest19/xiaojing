@@ -441,7 +441,7 @@ def _facts_bits(u, include_history=True):
             bits.append("%s。" % facts["以前"])
         if facts.get("过去"):
             bits.append("%s。" % facts["过去"])
-    if include_history and any(k in u for k in ("床", "睡觉", "睡哪")) and facts.get("小床"):
+    if any(k in u for k in ("床", "睡觉", "睡哪")) and facts.get("小床"):
         bits.append("你的小床%s。" % facts["小床"])
     if (any(k in u for k in ("饭", "吃", "饿")) and facts.get("喜欢")
             and not self_pref

@@ -41,7 +41,7 @@ def _write(value, at, seen):
     tmp = STATE + ".tmp"
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"value": round(value, 2), "at": at, "seen": seen[-MAX_SEEN:]},
+        json.dump({"value": round(value, 2), "at": at, "seen": seen},
                   f, ensure_ascii=False, indent=1)
     os.replace(tmp, STATE)
 
@@ -59,12 +59,16 @@ def _value(now):
 
 def _apply(now):
     v, seen = _value(now)
-    known = dict.fromkeys(seen)   # 当有序集合用：截断时丢最早记的，不能按编号字典序丢
+    known = dict.fromkeys(seen)
+    window = []   # 只记当前时间窗里真实读到的事件，名单不设 3000 上限，避免丢掉的事件下一拍重放
     for i in range(WINDOW_DAYS, -1, -1):
         day = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
         for e in L.read("events", day):
             eid = e.get("event_id")
-            if not eid or eid in known:
+            if not eid:
+                continue
+            window.append(eid)
+            if eid in known:
                 continue
             if e.get("op") in EFFECTS:
                 delta = EFFECTS[e.get("op")]
@@ -77,7 +81,7 @@ def _apply(now):
                 except (TypeError, ValueError):
                     pass
             known[eid] = None
-    return min(100.0, max(0.0, v)), list(known)
+    return min(100.0, max(0.0, v)), list(dict.fromkeys(window))
 
 
 def peek(now=None):
