@@ -899,10 +899,16 @@ def play_start(kind, ctx, st, now):
     ) % (_state_block(ctx, block_st, now), chat_block, PLAY_WORD[kind],
          PLAY_ASK[kind], switch, _moves_block(kind))
     allowed = tuple((HW.PLAY_MOVES.get(kind) or {}).keys())
+    note = ""
     for _ in range(2):
-        got = _parse_play(_call(prompt, max_tokens=100, attempts=1, timeout=25, label='play_start'), allowed)
+        use = prompt + (("\n（%s）" % note) if note else "")
+        got = _parse_play(_call(use, max_tokens=100, attempts=1, timeout=25, label='play_start'), allowed)
         if got:
+            if _full_food_line(got.get("line"), ctx):
+                note = "你肚子很饱，别要白饭、别说饿；先接住主人这次的邀请"
+                continue
             return got
+        note = "换个说法接住主人"
     return None
 
 
@@ -916,6 +922,25 @@ def _too_same(line, prev):
     if len(b) >= 4 and b in a:
         return True
     return difflib.SequenceMatcher(None, a, b).ratio() >= 0.7
+
+
+_FOOD_ASK_RE = re.compile(r"饿|想吃|要吃|要大白饭|再来一碗|大白饭|白饭|喂我")
+_FOOD_OFFER_RE = re.compile(r"喂你|给你.{0,4}饭|给你吃|开饭|饭来了|饭来啦|来.{0,4}吃")
+
+
+def _full_food_line(line, ctx, move=""):
+    """肚子很饱的时候，除非主人真的在喂/递饭，否则不让她在玩耍里要白饭、喊饿。"""
+    try:
+        belly = float((ctx or {}).get("belly", 50) or 50)
+    except (TypeError, ValueError):
+        belly = 50.0
+    if belly < 85:
+        return False
+    if not _FOOD_ASK_RE.search(str(line or "")):
+        return False
+    if _FOOD_OFFER_RE.search(str(move or "")):
+        return False
+    return True
 
 
 def play_step(kind, log, text, ctx, st, now):
@@ -972,11 +997,23 @@ def play_step(kind, log, text, ctx, st, now):
     ) % (_state_block(ctx, st, now), _moves_block(kind), chat_block, before,
          word, word, chat_rule, move)
     allowed = tuple((HW.PLAY_MOVES.get(kind) or {}).keys())
+    last_line = ""
     for attempt in range(2):
         use = prompt
         if attempt:
-            use += "\n（上一句太像了：换一个关注点，换个动作，别再重复。）"
+            bits = []
+            if last_line and _too_same(last_line, last_her):
+                bits.append("上一句太像了：换一个关注点，换个动作，别再重复")
+            if last_line and _full_food_line(last_line, ctx, move):
+                bits.append("你肚子很饱，别要白饭、别说饿；先接住主人刚做的这一下")
+            if not bits:
+                bits.append("换一个关注点，换个动作")
+            use += "\n（%s）" % "；".join(bits)
         got = _parse_play(_call(use, max_tokens=100, attempts=1, timeout=20, label='play_step'), allowed)
-        if got and not _too_same(got.get("line"), last_her):
+        if got:
+            line = got.get("line") or ""
+            if _too_same(line, last_her) or _full_food_line(line, ctx, move):
+                last_line = line
+                continue
             return got
     return None

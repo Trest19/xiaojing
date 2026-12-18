@@ -527,6 +527,19 @@ class HomeTest(unittest.TestCase):
         self.assertIn("泡泡还在发光呢", text)
         self.assertIn("别否认", text)
 
+    def test_stale_play_exchange_not_echoed_in_chat(self):
+        now = time.time()
+        HW.tick_once(now=now)
+        L.append("events", {
+            "at": now - 20 * 60, "day": HW.day_key(now), "channel": "home",
+            "event_id": "act-play-old", "op": "home_quiet", "who": "他",
+            "verbatim": "主人：你饿吗", "her_line": "（甩尾巴）白饭还没来～",
+            "place": "水里", "doing": "游开",
+        }, day=HW.day_key(now))
+        text = HW.prompt_text("", now=now)
+        self.assertNotIn("白饭还没来", text)
+        self.assertNotIn("你饿吗", text)
+
     def test_prompt_text_carries_recent_avoid(self):
         now = time.time()
         HW.tick_once(now=now)

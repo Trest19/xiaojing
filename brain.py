@@ -522,6 +522,14 @@ def full_feed_issue(text, sat=None, op="message"):
     return []
 
 
+def rice_hungry(sat):
+    """真饿才放行主动提白饭：别的强烈欲望（比如想被好好说话）不算饿。"""
+    try:
+        return float(sat) < 45
+    except (TypeError, ValueError):
+        return False
+
+
 def rice_issue(text, prev_texts, user_text, hungry=False):
     t = text or ""
     if "白饭" not in t:
@@ -993,7 +1001,7 @@ def do_turn(user_text, sight="", channel="", play=None):
     if pe:
         messages[0] = sysmsg("；".join(pe))
         text = polish(gen(messages))
-    rice = rice_issue(text, prev_asst, content, hungry=(sat < 45 or bool(dline)))
+    rice = rice_issue(text, prev_asst, content, hungry=rice_hungry(sat))
     if rice:
         messages[0] = sysmsg("；".join(rice))
         text = polish(gen(messages))

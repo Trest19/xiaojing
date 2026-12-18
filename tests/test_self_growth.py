@@ -251,6 +251,14 @@ class PromptAndCompatTest(_Sandbox):
         self.assertIn("你自己挑的常做", p)
         self.assertIn("你记得", p)
 
+    def test_rice_gate_only_real_hunger(self):
+        import brain
+        self.assertTrue(brain.rice_hungry(30))
+        self.assertFalse(brain.rice_hungry(99))
+        self.assertFalse(brain.rice_hungry(50))
+        self.assertTrue(brain.rice_issue("要不姐姐喂我大白饭？", [], "好，我等着看你的大水花。", hungry=False))
+        self.assertFalse(brain.rice_issue("要不姐姐喂我大白饭？", [], "来，姐姐喂你吃大白饭。", hungry=False))
+
 
 class LockConcurrencyTest(_Sandbox):
     def test_lock_timeout_and_release(self):

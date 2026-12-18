@@ -446,6 +446,47 @@ class WakeSayTest(unittest.TestCase):
         self.assertIsNone(got)
         self.assertEqual(len(calls), 2)
 
+    def test_play_retries_food_when_full(self):
+        calls = []
+
+        def fake_call(messages, **kw):
+            calls.append(messages[-1]["content"])
+            if len(calls) == 1:
+                return "dodge|（溅起水花）白饭还没来～|追过来抓我|喊我吃饭|玩"
+            return "dodge|（缩一下）痒！|摸摸头|挠挠下巴|玩"
+
+        with mock.patch.object(IT, "_state_block", return_value="S"), \
+             mock.patch.object(IT, "_last_chat", return_value=None), \
+             mock.patch.object(IT.brain, "call_model", side_effect=fake_call):
+            got = IT.play_start("tickle", {"belly": 99}, {}, time.time())
+        self.assertIn("痒", got["line"])
+        self.assertEqual(len(calls), 2)
+        self.assertIn("肚子很饱", calls[1])
+
+    def test_play_step_retries_food_when_full(self):
+        calls = []
+
+        def fake_call(messages, **kw):
+            calls.append(messages[-1]["content"])
+            if len(calls) == 1:
+                return "dodge|（甩尾巴）白饭还没来～|摸摸头|挠挠下巴|玩"
+            return "dodge|（躲一下）好痒～|摸摸头|挠挠下巴|玩"
+
+        with mock.patch.object(IT, "_state_block", return_value="S"), \
+             mock.patch.object(IT.brain, "call_model", side_effect=fake_call):
+            got = IT.play_step("tickle", [], "你饿吗", {"belly": 99}, {}, time.time())
+        self.assertIn("好痒", got["line"])
+        self.assertEqual(len(calls), 2)
+        self.assertIn("肚子很饱", calls[1])
+
+    def test_play_food_ok_when_master_offers(self):
+        with mock.patch.object(IT, "_state_block", return_value="S"), \
+             mock.patch.object(IT.brain, "call_model",
+                               return_value="dodge|（啊呜）谢谢姐姐～|摸摸头|再喂一口|玩"):
+            got = IT.play_step("tickle", [], "来，姐姐喂你吃大白饭", {"belly": 99}, {}, time.time())
+        self.assertTrue(got)
+        self.assertIn("谢谢姐姐", got["line"])
+
     def test_unknown_kind_returns_none(self):
         with mock.patch.object(IT.brain, "call_model") as m:
             self.assertIsNone(IT.play_start("dance", {}, {}, time.time()))

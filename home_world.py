@@ -2049,7 +2049,7 @@ def prompt_text(query="", now=None, with_recent=False):
         lines.append("- 刚才在缸边：%s。%s你此刻就是这样，主人问起就照实说"
                      "（不想动就说不想动，想被抱就说想被抱），别反着说、别否认刚才的自己。"
                      % (how, (tail + "。") if tail else ""))
-    ex = play_exchanges(now, minutes=60, limit=2)
+    ex = play_exchanges(now, minutes=15, limit=2)
     if ex:
         lines.append("- 刚才在缸边你们一来一回，这些是你自己回的：聊天里别否认、"
                      "别说反，也别照原句重复：")
