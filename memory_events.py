@@ -484,11 +484,20 @@ def consolidate(day):
         rows = _events()
         for r in rows:
             if r.get("id") == rid:
+                changed = False
                 if r.get("text") != text:
                     r["text"] = text
+                    changed = True
+                if _f(r.get("at")) > time.time():
+                    r["at"] = time.time()
+                    changed = True
+                if changed:
                     _write_jsonl(EVENTS, rows)
                 return rid
-        rec = {"id": rid, "at": time.mktime(time.strptime(day + " 21:00", "%Y-%m-%d %H:%M")),
+        at = time.mktime(time.strptime(day + " 21:00", "%Y-%m-%d %H:%M"))
+        if at > time.time():
+            at = time.time()
+        rec = {"id": rid, "at": at,
                "day": day, "kind": "day", "who": "小鲸", "op": "day",
                "text": text, "quote": "", "src": "consolidate", "ref": ""}
         rec["salience"] = BASE_SAL["day"]
@@ -677,7 +686,8 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
             return lines, "ok", {"route": "visit", "n": len(picks)}
         lines.append("你记得（%s）：主人还没到缸边来过。" % label)
         return lines, "never", {"route": "visit", "n": 0}
-    if any(k in u for k in ACT_Q) and any(k in u for k in ("在家", "家里", "缸", "刚才", "刚刚", "今天", "昨天", "前天", "做什么")):
+    if (any(k in u for k in ACT_Q) and any(k in u for k in ("在家", "家里", "缸", "刚才", "刚刚", "今天", "昨天", "前天", "做什么"))
+            and not re.search(r"(?:想|要|打算|准备)(?:玩|做|干)什么|(?:玩|做|干)什么(?:好|呢|呀|吗)?[？?]?$", u)):
         day, label = _pick_day(u, now)
         mine = [r for r in rows if r.get("day") == day
                 and r.get("kind") in ("play", "act", "talk", "pet", "feed", "bath", "draw", "note", "fact")

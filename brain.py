@@ -450,6 +450,31 @@ def bath_invite_issue(text, content, speaker):
     return []
 
 
+_CHAT_BATH_DONE_RE = re.compile(
+    r"洗(?:完|好)澡(?:啦|了|咯|[，,。！!])|洗好啦|洗好了|洗完了")
+_CHAT_BATH_START_RE = re.compile(
+    r"(?:带|抱|陪|领)(?:你|小鲸)?(?:去)?洗澡"
+    r"|(?:进|到|去)(?:浴盆|浴缸)|(?:放|加)(?:好)?洗澡水|放水(?:啦|了|咯)?"
+    r"|(?:给|帮|陪)(?:你|小鲸)?洗澡"
+    r"|(?:来|去|该|要|快)洗澡(?:啦|吧|哦|咯)?")
+
+
+def bath_chat_mode(content, speaker="主人"):
+    """对话里是不是真的带她去洗澡（start）或洗完了（done）；问句/商量不算。"""
+    if speaker != "主人":
+        return ""
+    c = content or ""
+    if re.search(r"洗(?:完|好)澡?(?:了吗|了没)|洗好了吗|洗完了吗", c):
+        return ""
+    if _CHAT_BATH_DONE_RE.search(c):
+        return "done"
+    if re.search(r"[?？]|吗|好不好|要不要|行不行|呢", c):
+        return ""
+    if _CHAT_BATH_START_RE.search(c):
+        return "start"
+    return ""
+
+
 def _norm_bigrams(s):
     s = re.sub(r"[\s，。！？、；：…~～“”\"'（）()\-—]+", "", s or "")
     return {s[i:i + 2] for i in range(len(s) - 1)}
@@ -539,12 +564,23 @@ def hunger_issue(text, user_text="", sat=None, op="message"):
     return ["你现在肚子很饿，回完主人的话或动作，顺口说一句饿或想吃大白饭，别只说抱抱、摸头"]
 
 
+_FULL_FOOD_ASK_RE = re.compile(
+    r"(?:想|还|再|(?<!不)要|给|来|喂我)[^，。！？]{0,4}(?:吃|饭|白饭)|"
+    r"(?<!不)饿|没吃饱|再来一碗|喂我|"
+    r"白饭(?:还在|快点|快来|没来|还没|呢|呀)|"
+    r"(?:^|[，,。！？!?～~…\s])白饭(?:[～~！!。，,？?…\s]|$)")
+
+
+def asks_food_when_full(text):
+    """肚子很饱时，这句话是不是还在要饭/喊饿（“不饿/吃饱啦/刚吃完”不算）。"""
+    return bool(_FULL_FOOD_ASK_RE.search(text or ""))
+
+
 def full_feed_issue(text, sat=None, op="message"):
     """刚被喂得饱饱的：别再说还饿/还想吃，按吃饱了答一句。"""
-    if op != "feed" or sat is None or float(sat) < 85:
+    if sat is None or float(sat) < 85:
         return []
-    if re.search(r"(?:想|还|再|(?<!不)要)[^，。！？]{0,4}(?:吃|饭)|(?<!不)饿|没吃饱|再来一碗",
-                 text or ""):
+    if asks_food_when_full(text):
         return ["你刚被喂得饱饱的（肚子很饱）：别说还饿或还想吃，按吃饱了答一句，谢谢/吃饱了就好"]
     return []
 
@@ -1153,6 +1189,14 @@ def do_turn(user_text, sight="", channel="", play=None):
             if "feed" in event_ops and speaker != "陌生人":
                 who_feed = "主人" if speaker == "主人" else speaker
                 HW.sync_chat_feed(now, verb="%s喂你吃大白饭，你开心地吃起来" % who_feed)
+            bm = bath_chat_mode(content, speaker)
+            if bm == "done":
+                HW.sync_chat_bath(now, verb="你洗完澡了，从浴盆里出来，香喷喷的",
+                                  who=speaker, done=True)
+            elif bm == "start" and not HW.bath_line_refuses(text):
+                HW.sync_chat_bath(now, verb="主人带你去洗澡，你进了浴盆", who="主人")
+            HW.sync_chat_scene(now, speaker=speaker, user=content, reply=text,
+                               action_text=action_text, event_ops=event_ops)
     except Exception:
         pass
     return {"text": text, "op": op, "pending": pending, "desire": dline,

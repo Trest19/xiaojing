@@ -310,6 +310,16 @@ def day_key(now):
     return time.strftime("%Y-%m-%d", time.localtime(now))
 
 
+def _day_for_consolidate(now, asleep):
+    """日结该巩固哪一天：晚上巩固今天；凌晨睡前巩固前一天；白天小睡不固结今天。"""
+    h = time.localtime(now).tm_hour
+    if h >= 20 or (asleep and h >= 18):
+        return day_key(now)
+    if asleep and h < 6:
+        return day_key(now - 8 * 3600)
+    return ""
+
+
 def hm(ts):
     return time.strftime("%H:%M", time.localtime(float(ts or 0)))
 
@@ -814,8 +824,10 @@ def tick_once(dry=False, force_send=False):
     try:
         import memory_events as ME
         ME.ensure_built(now)
+        target = _day_for_consolidate(now, asleep)
+        if target:
+            ME.consolidate(target)
         if asleep or time.localtime(now).tm_hour >= 23:
-            ME.consolidate(day)
             ME.forget(now)
     except Exception as e:
         log("mem events fail: %s" % e)

@@ -533,6 +533,28 @@ class ReactRobustTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn("肚子很饱", calls[1])
 
+    def test_draw_words_normalizes_crayon_typo_and_space(self):
+        raw = '{"act":"握着 蜡笔笔涂了涂，画了圈圈","say":"画好啦！"}'
+        with mock.patch.object(IT, "_call", return_value=raw):
+            w = IT.draw_words()
+        self.assertEqual(w.get("act"), "握着蜡笔涂了涂，画了圈圈")
+        self.assertEqual(w.get("say"), "画好啦！")
+
+    def test_react_full_catches_plain_rice_request(self):
+        calls = []
+
+        def fake(messages, **kw):
+            calls.append(messages[-1]["content"])
+            if len(calls) == 1:
+                return '{"do":"dodge","line":"（甩尾巴）白饭还没来～"}'
+            return '{"do":"dodge","line":"（甩甩尾巴）不饿啦～"}'
+
+        with mock.patch.object(IT, "_state_block", return_value="x"),              mock.patch.object(IT.brain, "call_model", side_effect=fake):
+            got = IT.react("pet", "", {"belly": 90}, {"place": "水里"}, time.time())
+        self.assertEqual(got["line"], "（甩甩尾巴）不饿啦～")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("肚子很饱", calls[1])
+
     def test_clean_say_removes_english_slips(self):
         self.assertEqual(IT._clean_say("主人！要大white饭～"), "主人！要大白饭～")
 

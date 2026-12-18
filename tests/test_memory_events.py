@@ -134,6 +134,13 @@ class RetrieveTest(Base):
         items2, cov2, meta2 = ME.retrieve("主人带你出去过吗", now=self.now)
         self.assertTrue(any("没有跟主人出去过" in x for x in items2))
 
+    def test_forward_play_question_is_not_home_activity_route(self):
+        self._seed()
+        items, cov, meta = ME.retrieve("今天想玩什么？", now=self.now)
+        self.assertNotEqual((meta or {}).get("route"), "home")
+        items2, cov2, meta2 = ME.retrieve("今天在家做了什么", now=self.now)
+        self.assertEqual((meta2 or {}).get("route"), "home")
+
     def test_shared_play_found(self):
         self._seed()
         items, cov, meta = ME.retrieve("我们一起玩过什么呀", now=self.now)
@@ -175,6 +182,15 @@ class LifecycleTest(Base):
         self.assertEqual(rid1, rid2)
         days = [r for r in ME._events() if r.get("kind") == "day"]
         self.assertEqual(len(days), 1)
+
+    def test_consolidate_at_never_future_stamp(self):
+        now = time.time()
+        ME._append(ME.EVENTS, {"id": "e-future-play", "at": now - 60, "day": "2099-12-18",
+                               "kind": "play", "who": "小鲸", "text": "在玩水",
+                               "salience": 40})
+        rid = ME.consolidate("2099-12-18")
+        rec = [r for r in ME._events() if r.get("id") == rid][0]
+        self.assertLessEqual(rec["at"], time.time() + 2)
 
     def test_forget_keeps_first_and_fades_trivia(self):
         old_at = self.now - 40 * 86400

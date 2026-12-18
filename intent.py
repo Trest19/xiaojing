@@ -534,9 +534,7 @@ def react(action, text, ctx, st, now):
             belly = float(ctx.get("belly", 50) or 50)
         except (TypeError, ValueError):
             belly = 50
-        return belly >= 85 and bool(re.search(
-            r"饿|想吃|要吃|要大白饭|再来一碗|大白饭|给[^，。！？]{0,3}饭",
-            (g or {}).get("line") or ""))
+        return belly >= 85 and brain.asks_food_when_full((g or {}).get("line"))
 
     extra_full = ""
     for _ in range(2):
@@ -686,6 +684,8 @@ def draw_words(prev=None, mood=None, colors=None):
     def _ok(x, maxlen, no_master):
         x = str(x or "").strip().strip("“”\"‘’").lstrip("/\\-–—・·~… ").strip()
         x = re.sub(r"(?i)(?:wax|crayon)\s*", "蜡笔", x)
+        x = re.sub(r"蜡笔+", "蜡笔", x)
+        x = re.sub(r"握着\s+(?=蜡笔)", "握着", x)
         try:
             x = x.translate(brain.T2S)
         except Exception:

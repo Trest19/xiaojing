@@ -1705,6 +1705,36 @@ class SpeakerFixTest(unittest.TestCase):
         self.assertEqual(brain.polish("嗯！半片叶，我藏了好久～"), "嗯！半片叶子，我藏了好久～")
         self.assertEqual(brain.polish("举着半片子叶，舉高"), "举着半片叶子，举高")
 
+    def test_full_belly_blocks_plain_rice_in_chat_message(self):
+        import brain
+        for t in ("可是主人～白饭还在～", "白饭～还有贝壳！", "（甩尾巴）白饭还没来～"):
+            self.assertTrue(brain.asks_food_when_full(t), t)
+        self.assertTrue(brain.full_feed_issue("可是主人～白饭还在～", 99, "message"))
+        self.assertTrue(brain.full_feed_issue("白饭～还有贝壳！", 99, "message"))
+        self.assertEqual(brain.full_feed_issue("不饿了，刚刚吃完大白饭了～", 99, "message"), [])
+        self.assertEqual(brain.full_feed_issue("不要白饭，谢谢。", 99, "message"), [])
+        self.assertEqual(brain.full_feed_issue("吃饱啦～", 99, "message"), [])
+
+    def test_day_consolidate_target_timing(self):
+        import life_tick as LT
+        def at(h, m=0):
+            return time.mktime((2026, 12, 18, h, m, 0, 0, 0, -1))
+        self.assertEqual(LT._day_for_consolidate(at(2), True), "2026-12-17")
+        self.assertEqual(LT._day_for_consolidate(at(14), True), "")
+        self.assertEqual(LT._day_for_consolidate(at(10), False), "")
+        self.assertEqual(LT._day_for_consolidate(at(19), True), "2026-12-18")
+        self.assertEqual(LT._day_for_consolidate(at(20), False), "2026-12-18")
+        self.assertEqual(LT._day_for_consolidate(at(23), False), "2026-12-18")
+
+    def test_bath_chat_mode_and_refusal(self):
+        import brain, home_world as HW
+        self.assertEqual(brain.bath_chat_mode("那走，带你去洗澡。水暖暖的。", "主人"), "start")
+        self.assertEqual(brain.bath_chat_mode("咱们玩够了去洗澡好不好？", "主人"), "")
+        self.assertEqual(brain.bath_chat_mode("洗好啦，舒服吗？", "主人"), "done")
+        self.assertEqual(brain.bath_chat_mode("要洗澡哦，洗完澡主人带你玩", "主人"), "start")
+        self.assertEqual(brain.bath_chat_mode("洗完澡了吗", "主人"), "")
+        self.assertTrue(HW.bath_line_refuses("唔……想先看石头呀，主人不洗我也好～"))
+
     def test_diary_material_does_not_feed_self_messages_as_facts(self):
         import life_tick as LT
         from unittest import mock

@@ -613,6 +613,24 @@ class HomeTest(unittest.TestCase):
         last = [x for x in d["items"] if x["text"] == "我把小黄鸭抱紧，缩进篮子"][-1]
         self.assertEqual(last["line"], "（缩得紧）唔……")
 
+    def test_day_items_do_not_drop_early_events_over_80(self):
+        now = time.time()
+        day = HW.day_key(now)
+        lt = time.localtime(now)
+        base = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 8, 0, 0, 0, 0, -1))
+        for i in range(85):
+            L.append("events", {
+                "at": base + i * 60, "day": day, "channel": "home",
+                "event_id": "bulk-%d" % i, "op": "home_play", "who": "小鲸",
+                "verbatim": "第%d件小事" % (i + 1),
+            }, day=day)
+        d = HW.build_day(day)
+        self.assertEqual(d["count"], len(d["items"]))
+        self.assertEqual(len(d["items"]), 85)
+        self.assertIn("第1件小事", [x["text"] for x in d["items"]])
+        self.assertEqual(HW.sanitize_her_line("（溅起水花）白饭还沒来～"),
+                         "（溅起水花）白饭还没来～")
+
     def test_expire_door(self):
         now = time.time()
         st = {"door": {"master_sat_at": now - 7 * 3600,
@@ -1106,6 +1124,75 @@ class HomeTest(unittest.TestCase):
         self.assertEqual(st["doing"], "吃大白饭")
         self.assertEqual(st["activity_key"], "swim")
         self.assertIn("大白饭", st["last_text"])
+
+    def test_chat_bath_changes_scene_and_syncs_fact(self):
+        now = time.mktime((2026, 12, 18, 23, 0, 0, 0, 0, -1))
+        HW.tick_once(now=now)
+        self.assertTrue(HW.sync_chat_bath(now + 1, verb="主人带你去洗澡，你进了浴盆",
+                                          who="主人"))
+        st = json.load(open(HW.STATE, encoding="utf-8"))
+        self.assertEqual(st["place"], "浴盆")
+        self.assertEqual(st["doing"], "洗澡")
+        self.assertEqual(st["activity_key"], "bath")
+        rows = [r for r in self._events(now + 1) if r.get("op") == "home_bath"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].get("fact"), "bath")
+        self.assertFalse(rows[0].get("forced"))
+        fl = HW.fact_lines(now + 30)
+        self.assertTrue(any("洗澡" in x and "自己进去洗了澡" in x for x in fl))
+        self.assertFalse(HW.sync_chat_bath(now + 2, verb="再进一次", who="主人"))
+        self.assertTrue(HW.sync_chat_bath(now + 60, verb="你洗完澡了，从浴盆里出来，香喷喷的",
+                                          who="主人", done=True))
+        st = json.load(open(HW.STATE, encoding="utf-8"))
+        self.assertEqual(st["place"], "水里")
+        self.assertEqual(st["activity_key"], "swim")
+        self.assertIn("刚洗完澡", st["doing"])
+        self.assertFalse(HW.sync_chat_bath(now + 70, verb="又洗好了", who="主人", done=True))
+
+    def test_chat_scene_facts_update_scene_and_skip_suggestions(self):
+        now = time.mktime((2026, 12, 18, 15, 0, 0, 0, 0, -1))
+        HW.tick_once(now=now)
+        def st():
+            with open(HW.STATE, encoding="utf-8") as f:
+                return json.load(f)
+        ap = HW.sync_chat_scene(now + 1, speaker="主人", user="你在干嘛呀",
+                                reply="在水里吹泡泡～鸭子在手心呢！")
+        s = st()
+        self.assertEqual(s["activity_key"], "bubble")
+        self.assertEqual(s["place"], "水里")
+        self.assertEqual(s["holding"], "小黄鸭")
+        self.assertIn("scene:bubble", ap)
+        HW.sync_chat_scene(now + 2, speaker="主人", user="去窗边看海吧", reply="好呀～")
+        s = st()
+        self.assertEqual(s["activity_key"], "window")
+        self.assertEqual(s["place"], "窗边")
+        HW.sync_chat_scene(now + 3, speaker="主人",
+                           user="等会儿去篮子里躲猫猫好不好？", reply="好呀")
+        self.assertEqual(st()["activity_key"], "window")
+        HW.sync_chat_scene(now + 4, speaker="主人", user="去门口等主人吧",
+                           reply="不要，我想在水里～")
+        self.assertEqual(st()["activity_key"], "window")
+        HW.sync_chat_scene(now + 5, speaker="主人", user="你在哪",
+                           reply="我在篮子里躲猫猫～")
+        s = st()
+        self.assertEqual(s["activity_key"], "hide")
+        self.assertEqual(s["place"], "篮子")
+        HW.sync_chat_scene(now + 6, speaker="主人", user="", reply="蓝石头在我手心～")
+        self.assertEqual(st()["holding"], "蓝石头")
+        HW.sync_chat_scene(now + 7, speaker="主人", user="", reply="我把蓝石头放在架子上了～")
+        self.assertIsNone(st()["holding"])
+        HW.sync_chat_scene(now + 8, speaker="主人", user="把灯关了吧", reply="嗯～")
+        self.assertFalse(st()["lamp"])
+        HW.sync_chat_scene(now + 9, speaker="主人", user="开灯啦", reply="好亮～")
+        self.assertTrue(st()["lamp"])
+        HW.sync_chat_scene(now + 10, speaker="主人", user="",
+                           reply="我把小黄鸭放到水草旁，再去搭积木～")
+        s = st()
+        self.assertEqual(s["activity_key"], "blocks")
+        self.assertEqual(s["toys"]["duck"]["place"], "水草旁")
+        HW.sync_chat_scene(now + 11, speaker="主人", user="（抱抱）", reply="呜……",
+                           action_text="（抱抱）", event_ops=("pet",))
+        self.assertEqual(st()["doing"], "被抱抱")
 
     def test_chat_draw_changes_scene_to_drawing(self):
         now = time.mktime((2026, 12, 15, 12, 0, 0, 0, 0, -1))

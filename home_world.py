@@ -941,6 +941,7 @@ TRAD2SIMP = str.maketrans(
 TRAD2SIMP[0xc548] = "安"  # 韩文“안”被模型当成“安”写出来
 TRAD2SIMP[ord("舉")] = "举"
 TRAD2SIMP[ord("葉")] = "叶"
+TRAD2SIMP[ord("沒")] = "没"
 
 
 def sanitize_her_line(line):
@@ -1721,6 +1722,292 @@ def sync_chat_feed(now=None, verb=""):
         return False
 
 
+def sync_chat_bath(now=None, verb="", who="主人", done=False):
+    """对话里带她去洗澡/洗完澡：马上切到浴盆或从浴盆出来，图片和记忆跟上。"""
+    now = time.time() if now is None else now
+    if not enabled():
+        return False
+    try:
+        ctx = read_context(now)
+        if ctx.get("asleep"):
+            return False
+        st = load_state(now)
+        in_bath = st.get("place") == "浴盆" or st.get("activity_key") == "bath"
+        if done:
+            if not in_bath:
+                return False
+            line = str(verb or "").strip() or "你洗完澡了，从浴盆里出来，香喷喷的"
+            _reaction(st, now, "swim", "水里", "刚洗完澡", None, 180)
+            ev = _event(st, now, bucket_key(now), "home_play", line, who="小鲸",
+                        event_id="chat-bath-done-%d" % int(now * 1000))
+            _chat_commit(st, now, [ev])
+            return True
+        if in_bath:
+            return False
+        actor = "主人"
+        line = str(verb or "").strip() or ("%s带你进浴盆洗澡" % actor)
+        _reaction(st, now, "bath", "浴盆", "洗澡", None, 360)
+        ev = _event(st, now, bucket_key(now), "home_bath", line, who=str(who),
+                    event_id="chat-bath-%d" % int(now * 1000),
+                    extra={"fact": "bath", "forced": False, "her_stance": "accept",
+                           "source": "chat"})
+        _chat_commit(st, now, [ev])
+        return True
+    except Exception as e:
+        log("chat bath sync fail: %s" % e)
+        return False
+
+
+_SCENE_CLAUSE_RE = re.compile(r"[^，,。！？!?；;\n～~]+")
+_SCENE_SKIP_RE = re.compile(
+    r"想|打算|准备|等会儿?|待会儿?|一会儿|明天|下次|以后|如果|要是|希望|梦|梦见|"
+    r"昨天|刚才|以前|之前|上次|小时候|好不好|要不要|能不能|可不可以|行不行|"
+    r"[?？]|吗|什么|哪|谁|别|不要|不想|不去|不玩|不洗|没在|不在|没有|不同意|怕")
+_SCENE_LAMP_OFF_RE = re.compile(r"关灯|灯关了|把灯关|关掉灯|熄灯|灯灭了")
+_SCENE_LAMP_ON_RE = re.compile(r"开灯|灯开了|把灯打开|按亮灯|灯亮了|亮灯|开灯")
+_SCENE_HOLD_CUE_RE = re.compile(
+    r"手心|手里|手中|手上|怀里|怀中|抱着|抱紧|拿着|叼着|顶着|举着|举高|捏着|抓着|握着|捧着|攥着")
+_SCENE_HOLD_CLEAR_RE = re.compile(
+    r"(?:放回|放上|放在|放到|放下|收起来|收好)")
+_SCENE_HOLD_OBJECTS = (
+    ("半片叶子", re.compile(r"半片叶(?:子)?")),
+    ("白贝壳", re.compile(r"白贝(?:壳)?|贝壳")),
+    ("小圆石", re.compile(r"小?圆石")),
+    ("蓝石头", re.compile(r"蓝石(?:头)?|石头")),
+    ("小黄鸭", re.compile(r"小黄鸭|小黄|鸭子")),
+    ("蜡笔", re.compile(r"蜡笔")),
+)
+
+# 对话里说的当前状态 → 家场景现有的姿态/地点（顺序：更具体的在前）
+_CHAT_SCENE_RULES = [
+    ("knock", "水里", "推积木塔", None, False, 120,
+     re.compile(r"(?:推倒|顶倒|碰倒).{0,4}积木|积木塔.{0,4}(?:倒|塌)")),
+    ("blocks", "水里", "搭积木", None, False, 240,
+     re.compile(r"(?:搭|叠|垒|摆|玩|搭高).{0,4}积木|积木")),
+    ("bubble", "水里", "吹泡泡", None, False, 240,
+     re.compile(r"吹.{0,3}泡泡|玩泡泡|追泡泡|看泡泡|吐泡泡")),
+    ("comfort", "篮子", "抱着鸭子", "小黄鸭", True, 180,
+     re.compile(r"(?:抱着?|抱紧|搂着).{0,4}(?:小黄鸭|小黄|鸭子)|(?:小黄鸭|小黄|鸭子).{0,3}抱")),
+    ("hide", "篮子", "藏猫猫", None, False, 150,
+     re.compile(r"藏猫猫|躲猫猫|躲起来|藏起来|躲进篮子|藏进篮子|钻进篮子|缩进篮子")),
+    ("peek", "篮子", "探出头", None, False, 90,
+     re.compile(r"探出(?:半个)?(?:头|脑袋)|从篮子.{0,4}(?:探|看)")),
+    ("draw", "水里", "画画", "蜡笔", True, 300,
+     re.compile(r"画画|画画儿|涂色|用蜡笔|拿蜡笔|画了(?:个|一张)?")),
+    ("chase", "水里", "追光斑", None, False, 120, re.compile(r"追光斑|追着光斑|光斑")),
+    ("dig", "水里", "翻缸底", None, False, 150,
+     re.compile(r"翻缸底|缸底.{0,4}(?:翻|挖|找吃的)|找吃的")),
+    ("find", "水里", "找东西", None, False, 150,
+     re.compile(r"找东西|找石头|找贝壳|找收藏|沿着缸边找")),
+    ("collect", "水里", "捡石头", None, False, 150,
+     re.compile(r"捡(?:到|了)?(?:一块)?(?:亮亮的)?石头|捡收藏|捡小石头")),
+    ("window", "窗边", "看窗外", None, False, 180,
+     re.compile(r"看窗外|看外面|看(?:黑黑的)?(?:大海|海面|海)|看夜色|看夜景|看星星|看月亮|"
+                r"贴在窗边|趴(?:在|着)窗边|(?:^|[我去到在回])窗边")),
+    ("listen", "门口", "听门外", None, False, 120,
+     re.compile(r"听门外|听外面的?声音|贴在门口听|在门口听")),
+    ("door", "门口", "等主人", None, False, 180,
+     re.compile(r"等主人|门口等|在门口|游到门口|到门口|门口看看|(?:去|到|回)门口")),
+    ("weeds", "水里", "蹭水草", None, False, 120,
+     re.compile(r"蹭水草|水草.{0,4}(?:蹭|钻)|钻水草")),
+    ("ball", "水里", "顶小球", None, False, 150,
+     re.compile(r"顶(?:着)?(?:蓝)?球|玩球|滚(?:蓝)?球|蓝球|球滚")),
+    ("sing", "水里", "哼歌", None, False, 180,
+     re.compile(r"哼歌|唱歌|哼着|唱(?:首|个)?歌")),
+    ("spin", "水里", "追尾巴", None, False, 120,
+     re.compile(r"追尾巴|转圈|转了个圈|打滚|笑得打滚")),
+    ("float", "水里", "仰躺看灯", None, False, 180,
+     re.compile(r"仰躺|仰着|肚皮圆|看灯影|看头顶的?灯")),
+    ("basket", "篮子", "打盹", None, False, 300,
+     re.compile(r"在篮子里|待在篮子|篮子里(?:打盹|趴|缩)|打盹|(?:去|到|回)篮子")),
+    ("bed", "被窝", "躺着", None, False, 180,
+     re.compile(r"在被窝|躺(?:在|进|上)?被窝|(?:去|回)被窝|钻进被子|缩进被子|床上了")),
+    ("count", "水里", "看收藏", None, False, 150,
+     re.compile(r"数收藏|数石头|看(?:蓝|小|圆)?石头|看贝壳|看白贝壳|看收藏|"
+                r"摆石头|石头摆整齐|摆弄.{0,3}石头|收藏|玩石头|滚圆石|滚石头")),
+    ("bath", "浴盆", "拍水", None, False, 240,
+     re.compile(r"在浴盆|浴盆里|拍水|泡澡|(?:去|到|进)浴盆")),
+    ("glass", "窗边", "看主人", None, False, 90,
+     re.compile(r"玻璃前|贴着?玻璃|看主人")),
+    ("swim", "水里", "游来游去", None, False, 120,
+     re.compile(r"游来游去|游泳|水里游|游着|慢慢游|"
+                r"^(?:我|小鲸|鲸鲸)?(?:在|去|到|回到)?水里(?:$|游|玩|待|泡|吐)")),
+]
+
+
+def _scene_clauses(text):
+    return [c.strip() for c in _SCENE_CLAUSE_RE.findall(str(text or "")) if c.strip()]
+
+
+def _scene_clause_ok(c):
+    return bool(c) and not _SCENE_SKIP_RE.search(c)
+
+
+def _scene_fact_from(text):
+    for c in _scene_clauses(text):
+        if not _scene_clause_ok(c):
+            continue
+        for key, place, doing, holding, set_hold, secs, rx in _CHAT_SCENE_RULES:
+            if rx.search(c):
+                return dict(key=key, place=place, doing=doing, holding=holding,
+                            set_hold=set_hold, secs=secs, text=c[:60])
+    return None
+
+
+def _scene_hold_from(text):
+    """句子里的“手里/举着/抱着…”事实；返回 (物品, 是否放下)。"""
+    for c in _scene_clauses(text):
+        if not _scene_clause_ok(c):
+            continue
+        if _SCENE_HOLD_CLEAR_RE.search(c):
+            return "", True
+        if _SCENE_HOLD_CUE_RE.search(c):
+            for canon, rx in _SCENE_HOLD_OBJECTS:
+                if rx.search(c):
+                    return canon, False
+    return "", False
+
+
+def _reply_refuses_scene(reply):
+    return bool(re.search(r"不要|不想|不去|不玩|不洗|才不|别|没在|不在|不同意|怕|想先", reply or ""))
+
+
+def _scene_contact_doing(text):
+    cs = [c for c in _scene_clauses(text) if _scene_clause_ok(c)]
+    c = " ".join(cs)
+    if not c:
+        return ""
+    if re.search(r"石头|小黄鸭|小黄|鸭子|玻璃|泡泡|架子|玩具|积木|水花|门|头发|洗澡|浴盆|浴缸", c):
+        return ""
+    if re.search(r"抱(?:着|住|紧|起|起来|抱)?", c):
+        return "被抱抱"
+    if re.search(r"摸(?:摸)?|摸摸", c):
+        return "被摸摸"
+    if re.search(r"亲(?:亲|一下|一口)?", c):
+        return "被亲亲"
+    if re.search(r"戳(?:戳)?", c):
+        return "被戳了"
+    if re.search(r"挠|咯吱", c):
+        return "被挠痒"
+    if re.search(r"拍(?:拍)?", c):
+        return "被拍拍"
+    if re.search(r"贴贴|蹭蹭", c):
+        return "贴贴"
+    if re.search(r"搓(?:搓)?背?", c):
+        return "被搓搓"
+    return ""
+
+
+def sync_chat_scene(now=None, speaker="主人", user="", reply="", action_text="",
+                    event_ops=()):
+    """对话里的地点/正在做/手里/灯/玩具事实 → 立刻落到家场景（只改 state，不刷账本）。"""
+    now = time.time() if now is None else now
+    if not enabled():
+        return []
+    try:
+        ctx = read_context(now)
+        if ctx.get("asleep"):
+            return []
+        st = load_state(now)
+        user = str(user or "")
+        reply = str(reply or "")
+        action_text = str(action_text or "")
+        applied = []
+        incoming = user if speaker == "主人" else ""
+        # 1) 灯的开关
+        for src in ((incoming, "主人"), (reply, "reply")):
+            for c in _scene_clauses(src[0]):
+                if not c or _SCENE_SKIP_RE.search(c):
+                    continue
+                if _SCENE_LAMP_OFF_RE.search(c) and st.get("lamp", True):
+                    st["lamp"] = False
+                    applied.append("lamp:off")
+                elif _SCENE_LAMP_ON_RE.search(c) and not st.get("lamp", True):
+                    st["lamp"] = True
+                    applied.append("lamp:on")
+        # 2) 她自己说的当前状态优先；她没有反驳时，才采信主人说的
+        fact = _scene_fact_from(reply)
+        src_note = "reply"
+        if not fact and incoming and not _reply_refuses_scene(reply):
+            fact = _scene_fact_from(incoming)
+            src_note = "user"
+        if fact:
+            st["place"] = fact["place"]
+            st["doing"] = fact["doing"]
+            st["activity_key"] = fact["key"]
+            st["do_until"] = now + fact["secs"]
+            if fact.get("set_hold"):
+                st["holding"] = fact.get("holding")
+            applied.append("scene:%s" % fact["key"])
+        # 3) 手里的东西（回复优先，其次主人动作和旁白）
+        hold, clear = "", False
+        for src in (reply, incoming, action_text):
+            if not src:
+                continue
+            h, cl = _scene_hold_from(src)
+            if cl:
+                hold, clear = "", True
+                break
+            if h:
+                hold = h
+                break
+        if clear and st.get("holding"):
+            st["holding"] = None
+            applied.append("hold:clear")
+        elif hold:
+            if st.get("holding") != hold:
+                st["holding"] = hold
+            applied.append("hold:%s" % hold)
+        # 4) 小黄鸭/积木等玩具位置
+        for src in (reply, incoming, action_text):
+            m = re.search(r"(?:小黄鸭|小黄|鸭子).{0,6}(?:在|放到|游到|飞到|是)(篮子边|篮子|水草旁|水草|"
+                          r"石头旁边|石头旁|浴盆边|浴盆)", src or "")
+            if m:
+                spot = {"篮子": "篮子边", "水草": "水草旁",
+                        "石头旁": "石头旁边"}.get(m.group(1), m.group(1))
+                duck = st.setdefault("toys", {}).setdefault("duck", {})
+                if duck.get("place") != spot:
+                    duck["place"] = spot
+                    applied.append("duck:%s" % spot)
+                break
+        # 5) 抱/摸/亲/等等身体接触：没有更强活动事实时，只改眼前的状态文字
+        if not fact and not ctx.get("asleep") and st.get("activity_key") != "bath":
+            ops = tuple(event_ops or ())
+            touch_src = action_text or incoming
+            doing = _scene_contact_doing(touch_src)
+            if not doing and "pet" in ops and touch_src:
+                doing = "被摸摸"
+            if doing:
+                if st.get("doing") != doing:
+                    st["doing"] = doing
+                    st["do_until"] = now + 90
+                    applied.append("touch:%s" % doing)
+        if applied:
+            line = ""
+            if fact:
+                line = fact["text"]
+            elif hold:
+                line = "带着%s" % hold
+            elif applied and applied[0].startswith("lamp:"):
+                line = "灯%s了" % ("关了" if st.get("lamp") is False else "亮了")
+            elif applied and applied[0].startswith("touch:"):
+                line = applied[0].split(":", 1)[1]
+            st["last_op"] = "chat_scene"
+            st["last_changed"] = now
+            if line:
+                st["last_text"] = line
+                recent = list(st.get("recent_texts") or [])
+                if line not in recent:
+                    recent.append(line)
+                st["recent_texts"] = recent[-8:]
+            st["last_her_line"] = ""
+            _chat_commit(st, now, [])
+        return applied
+    except Exception as e:
+        log("chat scene sync fail: %s" % e)
+        return []
+
+
 def chat_draw_state(now=None, verb="", trace_url=""):
     """对话里她动笔画画：把此刻换成画画的样子（账本事件由 drawing.draw_now 记）。"""
     now = time.time() if now is None else now
@@ -1934,7 +2221,7 @@ def build_day(day=None, write=False):
             "different": different,
             "for_you": for_you,
         },
-        "items": items[-80:],
+        "items": items,
     }
     if write:
         write_json(os.path.join(DAY_DIR, day + ".json"), data)
