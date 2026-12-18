@@ -820,6 +820,13 @@ def tick_once(dry=False, force_send=False):
             ME.forget(now)
     except Exception as e:
         log("mem events fail: %s" % e)
+    try:
+        import selfview as SV
+        import growth as G
+        SV.daily(now, dry=dry)
+        G.daily(now, dry=dry)
+    except Exception as e:
+        log("self/growth fail: %s" % e)
     say_log = "" if owner_recent else _send_her_own_say(st, now, dry=dry)
     if say_log:
         send_log = say_log

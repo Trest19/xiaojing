@@ -611,6 +611,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(snap, ensure_ascii=False))
             except Exception as e:
                 self._send(502, json.dumps({"error": "%s" % e}, ensure_ascii=False))
+        elif p == "/api/self":
+            try:
+                import selfview as SV
+                import growth as G
+                self._send(200, json.dumps({"self": SV.snapshot(), "growth": G.snapshot()},
+                                           ensure_ascii=False),
+                           headers={"Cache-Control": "no-store"})
+            except Exception as e:
+                self._send(502, json.dumps({"error": "%s" % e}, ensure_ascii=False))
         elif p == "/api/diary":
             self._send(200, json.dumps({"entries": diary_rows(30)}, ensure_ascii=False),
                        headers={"Cache-Control": "no-store, max-age=0"})

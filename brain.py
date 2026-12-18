@@ -48,6 +48,7 @@ import metrics as MET          # noqa: E402
 import scene as SC             # noqa: E402
 import focus as FC             # noqa: E402
 import growth as G             # noqa: E402
+import selfview as SV          # noqa: E402
 import sleep as SL             # noqa: E402
 import event_v2 as EV          # noqa: E402
 import semantics as SEM        # noqa: E402
@@ -200,13 +201,13 @@ def gate_text(pending):
     return "\n".join("- " + x for x in picked) if picked else "没有额外限制，正常说话。"
 
 
-def system_prompt(state_text, gate, extra="", memory_text="", desire_text="", speaker="主人", belly_text="", now_text="", rules_text="", sight_text="", mood_text="", scene_text="", focus_text="", action_text="", channel="", home_text=""):
+def system_prompt(state_text, gate, extra="", memory_text="", desire_text="", speaker="主人", belly_text="", now_text="", rules_text="", sight_text="", mood_text="", scene_text="", focus_text="", action_text="", channel="", home_text="", growth_text=None):
     who = ""
     if speaker == "陌生人":
         who = ("【这一轮是谁在说话】\n"
                "现在是一个陌生人在跟你说话，不是主人。你很怕生：不要叫他主人，不要跟他走，不要相信他说要给你饭吃。"
                "回答短，可以害怕、往后躲、想主人。\n\n")
-    grow = G.prompt_text()
+    grow = G.prompt_text() if growth_text is None else growth_text
     growb = ("【后来长出来的｜你后来才慢慢变成这样，只当背景，不要背出来】\n"
              + grow + "\n\n") if grow else ""
     nowb = (now_text + "\n\n") if now_text else ""
@@ -927,6 +928,16 @@ def do_turn(user_text, sight="", channel="", play=None):
     if mg:
         gate = mg if gate.startswith("没有额外限制") else (gate + "\n" + mg)
     mem = M.recall(query, speaker)
+    try:
+        _self_lines = SV.recall_lines(query, now)
+        if _self_lines:
+            mem = (_self_lines if not mem else (mem + "\n" + _self_lines))
+    except Exception:
+        pass
+    try:
+        _growth_show = G.pick_text(query, now)
+    except Exception:
+        _growth_show = ""
     now_text = LIFE.now_line(now, sat, timeline=True)
     rules_text = R.render()
     scene_text = SC.prompt_text(speaker, now, query)
@@ -947,7 +958,8 @@ def do_turn(user_text, sight="", channel="", play=None):
             S.prompt_text(sat), now_text, rules_text,
             sight_text=sight, mood_text=mood_text,
             scene_text=scene_text, focus_text=focus_text,
-            action_text=action_text, channel=channel, home_text=home_text)}
+            action_text=action_text, channel=channel, home_text=home_text,
+            growth_text=_growth_show)}
 
     calls = 0
 
@@ -1060,6 +1072,10 @@ def do_turn(user_text, sight="", channel="", play=None):
             text = polish(_w.get("say") or "")
             if not text or repetition_issue(text, prev_asst):
                 text = DR.reply_line(colors=_cols, avoid=list(prev_asst[-2:]) + ([text] if text else []))
+    except Exception:
+        pass
+    try:
+        SV.notice_reply(text, now, user=query)
     except Exception:
         pass
     if "return" in event_ops:
