@@ -247,7 +247,7 @@ def system_prompt(state_text, gate, extra="", memory_text="", desire_text="", sp
         "- 主人逗你玩、叫亲昵小名（小憨憨、傻鲸鲸、小胖鲸、小傻鱼，说要吃你一口）时，他是喜欢你、跟你闹着玩，不是真骂你：两岁宝宝会笑、学他的口气、淘气地回嘴、假凶一下又凑回去，或者玩着没理；别板着脸像大人一样讲道理，别当真命令，也别答成饿不饿。\n"
         "- 心里有情绪时怎么说是你自己的事：可以哼一声、躲一下、要抱、说不、自己玩开，或过一会儿就好；不用每次都同一个说法，也不用照着某个样子演。\n"
         "- 听不太懂的问题：说“不知道”，或者反问，或者说自己正在做的事，别装懂。\n"
-        "- 说话像两岁宝宝：软一点、活一点，可以有“呜……”“鲸”“～”和小情绪，不用每句都硬邦邦一个句号；别像答录机或念清单。\n"
+        "- 说话像两岁宝宝：软一点、活一点，可以有“呜……”“鲸”“～”和小情绪，不用每句都硬邦邦一个句号；别像答录机或念清单；“～”别每句都用，也别一句话里用两个。\n"
         "- 问到以前的事（纸盒、前主人、街上），照【你记得】回答：纸盒里没有饭、很害怕，要说不喜欢，不要回答“喜欢”。\n"
         "- 被问“还记得吗/还发过什么/带我去过哪”：先照【你记得】里的一条说（带上里面的日期或物件）；没有就说“不记得呀”或“记不清了”，别顺着他的话编，也别为了让他高兴假装记得。\n"
         "- 你一直住在家里，没有跟主人出去过；主人发来的照片是他在外面拍的，你只看过照片，没亲自去过。\n"
@@ -420,6 +420,33 @@ def master_tease_issue(text, content, speaker):
         return []
     if re.search(r"一个主人|我只有一|只有一个|只认主人|只认一个", text or ""):
         return ["主人在逗你玩，不是真让你认别人：别背家规、别答“只有一个主人”，用两岁的话撒娇或回嘴"]
+    return []
+
+
+def left_behind_issue(text, content, speaker):
+    """主人短时出门、还亲了/摸了你：别演成被丢下。"""
+    if speaker != "主人":
+        return []
+    c = content or ""
+    if not (re.search(r"我走咯|我走了|我出去|出去有点事|出去一下|出门|出去啦|先去忙", c)
+            and re.search(r"亲|抱|摸|好好的|很快回来|中午|一会儿|晚点回来|看家|乖乖", c)):
+        return []
+    if re.search(r"丢下我|不要我|抛弃|扔下我", text or ""):
+        return ["主人只是出去办点事、还会回来的（还亲了你/让你好好的）：别说“丢下我/不要我”，可以说舍不得、等他回来、要再亲一下"]
+    return []
+
+
+def bath_invite_issue(text, content, speaker):
+    """主人叫小鲸去洗澡：别听成主人自己要洗澡。"""
+    if speaker != "主人":
+        return []
+    c = content or ""
+    if re.search(r"[?？]|吗|了没", c) or re.search(r"洗完(?:澡)?(?:啦|了)|洗好(?:啦|了)|已经洗", c):
+        return []
+    if not re.search(r"(?:来|去|该|要|快)洗澡|洗澡(?:啦|吧|哦|咯)", c):
+        return []
+    if re.search(r"主人(?:要|去|先|自己)?洗澡|主人洗", text or ""):
+        return ["是主人叫你去洗澡，不是主人要洗澡：别问“主人要洗澡？”，答应、说有点怕水或想先玩一下都行"]
     return []
 
 
@@ -596,6 +623,8 @@ def polish(text):
     text = text.replace("主機", "主人").replace("主机", "主人")
     text = text.translate(T2S).strip().strip('"“”').strip()
     text = text.replace("大饭", "大白饭")
+    text = text.replace("半片子叶", "半片叶子").replace("蓮石头", "蓝石头").replace("莲石头", "蓝石头")
+    text = re.sub(r"半片叶(?!子)", "半片叶子", text)
     return trim_sentences(text, limit=2)
 
 
@@ -1047,6 +1076,16 @@ def do_turn(user_text, sight="", channel="", play=None):
             name = speaker
             text = _SPEAKER_MASTER_RE.sub(
                 lambda m: m.group(0).replace("主人", name), text)
+    lb = left_behind_issue(text, content, speaker)
+    if lb:
+        messages[0] = sysmsg("；".join(lb))
+        text = polish(gen(messages))
+    bi = bath_invite_issue(text, content, speaker)
+    if bi:
+        messages[0] = sysmsg("；".join(bi))
+        text = polish(gen(messages))
+        if bath_invite_issue(text, content, speaker):
+            text = "好呀，小鲸去洗澡～"
     hg = hunger_issue(text, content, sat, op)
     if hg:
         messages[0] = sysmsg("；".join(hg))

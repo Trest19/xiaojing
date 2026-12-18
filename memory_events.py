@@ -617,6 +617,11 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
     days = [r for r in _events() if r.get("kind") == "day"]
     want_photo = any(k in u for k in PHOTO_Q)
     want_out = any(k in u for k in OUT_Q)
+    if want_out and re.search(
+            r"(?:主人|他).{0,6}(?:要|想|得|去|准备)?(?:出去|出门|离开|上班)|"
+            r"我(?:要|得|先)?出去|出去有点事|出去一下|出去忙|去上班|中午.{0,4}回来", u):
+        if not re.search(r"带你|你出去|小鲸出去|一起出去|出去过|出去玩的照片|外面的照片", u):
+            want_out = False
     want_shared = any(k in u for k in SHARED_Q) or any(k in u for k in TEMP_Q)
     temporal = any(k in u for k in TEMP_Q)
     if speaker == "陌生人":

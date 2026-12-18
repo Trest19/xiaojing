@@ -126,6 +126,14 @@ class RetrieveTest(Base):
         self.assertEqual(cov, "never")
         self.assertTrue(any("还没给你发过照片" in x for x in items))
 
+    def test_master_leaving_is_not_outing_question(self):
+        self._seed()
+        items, cov, meta = ME.retrieve("主人要出去有点事，可能中午才能回来", now=self.now)
+        self.assertNotEqual((meta or {}).get("route"), "outing")
+        self.assertFalse(any("没有跟主人出去过" in x for x in items))
+        items2, cov2, meta2 = ME.retrieve("主人带你出去过吗", now=self.now)
+        self.assertTrue(any("没有跟主人出去过" in x for x in items2))
+
     def test_shared_play_found(self):
         self._seed()
         items, cov, meta = ME.retrieve("我们一起玩过什么呀", now=self.now)

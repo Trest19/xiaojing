@@ -811,10 +811,38 @@ class HomeTest(unittest.TestCase):
         self.assertEqual(st["activity_key"], "show")
         self.assertEqual(st["place"], "窗边")
         self.assertIn(st.get("holding"), HW.SHELF_NAMES)
+        self.assertEqual(st.get("holding"), "蓝石头")
         rows = [r for r in self._events(now) if r.get("op") == "home_act"]
         self.assertTrue(rows)
         self.assertEqual(rows[-1].get("her"), "show")
         self.assertEqual(rows[-1].get("her_line"), "（举着蓝石头）看！")
+
+    def test_her_show_item_follows_her_line_and_normalizes_typo(self):
+        plan = HW._show_plan({"shelf": ["蓝石头", "白贝壳", "小圆石", "半片叶子"]},
+                             "（举着半片子叶）姐姐看！")
+        self.assertEqual(plan["holding"], "半片叶子")
+        self.assertIn("半片叶子", plan["verb"])
+        plan2 = HW._show_plan({"shelf": ["蓝石头", "白贝壳"]}, "（叼着白贝举高）")
+        self.assertEqual(plan2["holding"], "白贝壳")
+        self.assertIn("白贝壳", plan2["verb"])
+        now = time.time()
+        self._write("last-human.json", {"at": now - 60})
+        HW.tick_once(now=now)
+        with open(HW.STATE, encoding="utf-8") as f:
+            st = json.load(f)
+        st["shelf"] = ["蓝石头", "白贝壳", "小圆石", "半片叶子"]
+        with open(HW.STATE, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(st, f, ensure_ascii=False)
+        self._expire(now)
+        self._intent("show", "show2", "（举着半片子叶）姐姐看！")
+        HW.tick_once(now=now + 5)
+        with open(HW.STATE, encoding="utf-8") as f:
+            st = json.load(f)
+        self.assertEqual(st.get("holding"), "半片叶子")
+        rows = [r for r in self._events(now) if r.get("op") == "home_act"]
+        self.assertEqual(rows[-1].get("holding"), "半片叶子")
+        self.assertIn("半片叶子", rows[-1].get("verbatim") or "")
+        self.assertEqual(rows[-1].get("her_line"), "（举着半片叶子）姐姐看！")
 
     def test_her_invite_intent_starts_play_invite(self):
         now = time.time()

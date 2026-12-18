@@ -457,6 +457,7 @@ def sanitize_line(line):
     英文、太长，就不要了。
     """
     s = str(line or "").strip().strip('"“”\'‘’').translate(_PUNCT).translate(HW.TRAD2SIMP)
+    s = s.replace("半片子叶", "半片叶子").replace("蓮石头", "蓝石头").replace("莲石头", "蓝石头")
     s = re.sub(r"\s+", " ", s).strip()
     if not s or len(s) > 48:
         return ""
@@ -615,8 +616,11 @@ def consider(ctx, st, now):
     ) % (_state_block(ctx, st, now), her_block, "\n".join(lines),
          HW.ACTIVITIES[0]["key"] if HW.ACTIVITIES else "stay")
     allowed = tuple(a["key"] for a in HW.ACTIVITIES) + ("stay", "want_master", "show", "invite")
-    for _ in range(3):
-        got = _parse3(_call(prompt, max_tokens=110, attempts=1, timeout=30, label='consider'), allowed)
+    for _ in range(2):
+        raw = _call(prompt, max_tokens=110, attempts=1, timeout=20, label='consider')
+        if not raw:
+            break
+        got = _parse3(raw, allowed)
         if got:
             return got
     return None
@@ -655,8 +659,11 @@ def wake(ctx, st, now):
         "例：{\"do\":\"stay\",\"line\":\"（揉揉眼睛）\",\"say\":\"\"}"
     ) % (_state_block(ctx, st, now), say_block, "\n".join(lines))
     allowed = tuple(a["key"] for a in HW.ACTIVITIES) + _WAKE_CHOICES
-    for _ in range(3):
-        got = _parse3(_call(prompt, max_tokens=110, attempts=1, timeout=30, label='wake'), allowed)
+    for _ in range(2):
+        raw = _call(prompt, max_tokens=110, attempts=1, timeout=20, label='wake')
+        if not raw:
+            break
+        got = _parse3(raw, allowed)
         if got:
             return got
     return None

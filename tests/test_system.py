@@ -86,7 +86,8 @@ class ActionTest(unittest.TestCase):
     def test_semantic_event_layer(self):
         import brain
         # 否定、疑问、条件不再误判成离开
-        for text in ("我不走了", "我走了吗", "再让我抱我就走了"):
+        for text in ("我不走了", "我走了吗", "再让我抱我就走了",
+                     "小心别让它飞走。我们接住它吧。", "别让它跑走了", "泡泡飘走了"):
             self.assertEqual(brain.infer_op(text), "message", text)
         # 真正的离开仍然识别，旧短语兜底
         for text in ("我走了", "再不走我就走了", "我出去一下", "我去忙了"):
@@ -1689,6 +1690,31 @@ class SpeakerFixTest(unittest.TestCase):
                 self.assertEqual(brain.recent_self_line(now + 3 * 3600), "")
             finally:
                 brain.SELF_MSGS = old
+
+    def test_short_trip_and_bath_focus_guards_and_polish(self):
+        import brain, focus
+        trip = "我走咯，一个人好好的（亲了一下）"
+        self.assertIn("还会回来", focus.build(trip, "主人"))
+        self.assertTrue(brain.left_behind_issue("主人别丢下我！呜……", trip, "主人"))
+        self.assertEqual(brain.left_behind_issue("主人早点回来，我等你～", trip, "主人"), [])
+        bh = focus.build("小鲸，来洗澡吧", "主人")
+        self.assertIn("不是主人自己洗", bh)
+        self.assertTrue(brain.bath_invite_issue("呜……主人要洗澡？", "小鲸，来洗澡吧", "主人"))
+        self.assertEqual(brain.bath_invite_issue("好呀～主人等我！", "要洗澡哦，洗完澡主人带你玩", "主人"), [])
+        self.assertEqual(brain.bath_invite_issue("主人说什么呀", "洗完啦，小鲸香喷喷的", "主人"), [])
+        self.assertEqual(brain.polish("嗯！半片叶，我藏了好久～"), "嗯！半片叶子，我藏了好久～")
+        self.assertEqual(brain.polish("举着半片子叶，舉高"), "举着半片叶子，举高")
+
+    def test_diary_material_does_not_feed_self_messages_as_facts(self):
+        import life_tick as LT
+        from unittest import mock
+        now = 1797378974.0
+        with mock.patch.object(LT, "today_self", return_value=["主人，我偷偷藏了发光的贝壳。"]), \
+                mock.patch.object(LT, "todays_turns", return_value=[]), \
+                mock.patch.object(LT.HW, "highlights", return_value=[]):
+            material, _feeds, _owner = LT.diary_material(now, [])
+        self.assertNotIn("发光的贝壳", material)
+        self.assertNotIn("你自己给主人发过", material)
 
 
 if __name__ == "__main__":

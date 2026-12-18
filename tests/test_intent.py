@@ -537,5 +537,25 @@ class ReactRobustTest(unittest.TestCase):
         self.assertEqual(IT._clean_say("主人！要大white饭～"), "主人！要大白饭～")
 
 
+class ConsiderRetryTest(unittest.TestCase):
+    def _run_consider(self, side_effect):
+        with mock.patch.object(IT, "_state_block", return_value=""), \
+             mock.patch.object(IT, "_recent_her", return_value=[]), \
+             mock.patch.object(IT, "_recent_says", return_value=[]), \
+             mock.patch.object(IT, "_call", side_effect=side_effect) as m:
+            got = IT.consider({"asleep": False}, {}, time.time())
+        return got, m
+
+    def test_consider_does_not_retry_on_timeout(self):
+        got, m = self._run_consider([""])
+        self.assertIsNone(got)
+        self.assertEqual(m.call_count, 1)
+
+    def test_consider_retries_bad_output_once(self):
+        got, m = self._run_consider(["不是JSON", '{"do":"stay","line":"（发呆）"}'])
+        self.assertEqual((got or {}).get("do"), "stay")
+        self.assertEqual(m.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

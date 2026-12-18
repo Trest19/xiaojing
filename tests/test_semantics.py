@@ -57,6 +57,18 @@ class SemanticsTest(unittest.TestCase):
             got = [p for p in self.p(text) if p["pred"] in ("touch", "feed", "leave")]
             self.assertFalse(got, text)
 
+    def test_motion_away_and_negated_leave_are_not_leaving(self):
+        for text in ("小心别让它飞走。我们接住它吧。", "别让它跑走了", "泡泡飘走了"):
+            got = [p for p in self.p(text, "陌生人")
+                   if p["pred"] == "leave" and p["pol"] > 0]
+            self.assertFalse(got, text)
+        props = self.p("别让它走", "主人")
+        got = self.pick(props, "leave", pol=-1)
+        self.assertTrue(got)
+        import event_v2 as EV
+        self.assertEqual(EV.classify_spoken("小心别让它飞走。我们接住它吧。", "陌生人")[0], "message")
+        self.assertEqual(EV.classify_spoken("别让它跑走了", "陌生人")[0], "message")
+
     def test_aside_and_choice_are_not_actions(self):
         for p in self.p("除了吃白饭，你还想做什么呀"):
             self.assertTrue(p["aside"] or p["modality"] == "question")

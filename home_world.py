@@ -485,11 +485,40 @@ INVITE_VERBS = ("把蓝球推到玻璃前，尾巴拍起小水花，想邀主人
                 "在玻璃前转了个圈，拍拍水，想叫主人一起来玩")
 
 
-def _show_plan():
-    it = random.choice(SHELF_NAMES)
+_SHELF_ALIASES = {
+    "蓝石头": ("蓝石头", "蓝石"),
+    "白贝壳": ("白贝壳", "白贝"),
+    "小圆石": ("小圆石", "圆石"),
+    "半片叶子": ("半片叶子", "半片叶", "叶子"),
+    "滑滑的小石头": ("滑滑的小石头", "滑石头"),
+}
+
+
+def _shelf_pool(st):
+    shelf = [x for x in ((st or {}).get("shelf") or []) if isinstance(x, str) and x]
+    return shelf or list(SHELF_NAMES)
+
+
+def _item_in_line(line, pool):
+    s = str(line or "").replace("半片子叶", "半片叶子")
+    for it in pool:
+        names = _SHELF_ALIASES.get(it, (it,))
+        if any(n and n in s for n in names):
+            return it
+    return ""
+
+
+def _show_plan(st=None, line=""):
+    pool = _shelf_pool(st)
+    it = _item_in_line(line, pool) or random.choice(pool)
+    if line and "鼻尖" in line:
+        verb = SHOW_VERBS[1].format(it=it)
+    elif line and ("叼" in line or "举" in line):
+        verb = SHOW_VERBS[0].format(it=it)
+    else:
+        verb = random.choice(SHOW_VERBS).format(it=it)
     return dict(key="show", place="窗边", doing="给主人看宝贝", holding=it,
-                mins=(3, 6), op="home_act",
-                verb=random.choice(SHOW_VERBS).format(it=it))
+                mins=(3, 6), op="home_act", verb=verb)
 
 
 def _invite_plan():
@@ -512,7 +541,7 @@ def _next_plan(st, ctx, now, bucket):
                 plan["her_line"] = line
             return plan
         if do == "show":
-            plan = _show_plan()
+            plan = _show_plan(st, line)
         elif do == "invite":
             plan = _invite_plan()
         elif do == "sleep":
@@ -910,6 +939,8 @@ TRAD2SIMP = str.maketrans(
     "车点电鱼鸟龙猫湾听声欢乐为着面饭饱饿脚脸泪伤软轻飘飞带摇挠响亲块个两条只双喽啰哟里内弯蜡画贴颜张"
     "黄鸭鸳鸯摇游扑拢镜壳颗盖钟鲜汤饼糖篮笔纸画灯线针红蓝绿坏兴问讲从进远后干热湿溅喷静闹闷烦恼牵挂铃安口")
 TRAD2SIMP[0xc548] = "安"  # 韩文“안”被模型当成“安”写出来
+TRAD2SIMP[ord("舉")] = "举"
+TRAD2SIMP[ord("葉")] = "叶"
 
 
 def sanitize_her_line(line):
@@ -918,6 +949,7 @@ def sanitize_her_line(line):
     老格式“你……”按动作收进括号；夹“他/她”、英文、太长就不要。
     """
     s = str(line or "").strip().strip('"“”\'‘’').translate(_PUNCT).translate(TRAD2SIMP)
+    s = s.replace("半片子叶", "半片叶子").replace("蓮石头", "蓝石头").replace("莲石头", "蓝石头")
     s = re.sub(r"\s+", " ", s).strip()
     if not s or len(s) > 48:
         return ""
@@ -2010,7 +2042,7 @@ def prompt_text(query="", now=None, with_recent=False):
         lines.append("- 你手里拿着%s。" % holding)
     shelf = [x for x in (st.get("shelf") or []) if isinstance(x, str)]
     if shelf:
-        lines.append("- 架子上摆着：%s。" % "、".join(shelf[:4]))
+        lines.append("- 架子上摆着：%s。（都是你平时捡回来放上去的，不是你藏起来的）" % "、".join(shelf[:4]))
     note = (st.get("door") or {}).get("note_for_her")
     if isinstance(note, dict) and note.get("status") == "pending":
         lines.append("- 门口有一张主人的便签，你还没看。")

@@ -91,6 +91,9 @@ def _preds(clause):
             skip = SKIP_NEXT.get(pred, {}).get(tok)
             if skip and nxt and nxt in skip:
                 continue
+            if pred == "leave" and tok in ("走", "走了", "走啦") and prev in "飞跑溜滑飘逃":
+                # “泡泡飞走了/小狗跑走了”不是谁离开
+                continue
             if pred == "leave" and tok == "走" and (nxt == "饭" or prev in "抢拿端收没带"):
                 continue
             if pred == "feed" and tok == "喂":
@@ -129,7 +132,11 @@ def parse(text, speaker="主人"):
             after = clause[end:nxt]
             pre_clean = re.sub(r"要不要|想不想|喜不喜欢", "", before)
             # 否定只辖到最近的动词为止：“不需要只喜欢”的“不”不否定“喜欢”
-            pre_clean = re.split(r"需要|用|说|问|让|觉得|以为|就", pre_clean)[-1]
+            # 离开类只按“就”断句，保留“别让它走/主人说别走”里的否定
+            if pred == "leave":
+                pre_clean = pre_clean.split("就")[-1]
+            else:
+                pre_clean = re.split(r"需要|用|说|问|让|觉得|以为|就", pre_clean)[-1]
             pre_neg = NEG_RE.findall(pre_clean)
             pol = INHERENT.get(tok, 1)
             if len(pre_neg) % 2:

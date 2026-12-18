@@ -427,8 +427,7 @@ def diary_material(now, rows):
         lines.append("【今天主人对你说过】%s" % "；".join(says))
     else:
         lines.append("【今天主人对你说过】没有")
-    if selfs:
-        lines.append("【今天你自己给主人发过】%s" % "；".join("“%s”" % _quote(t, 24) for t in selfs[-4:]))
+    # 她主动发过的 self 话（可能含想象/编造）不进日记事实素材；条数仍在 points 里记
     if last and (last.get("assistant") or "").strip():
         lines.append("【今天最后你说】“%s”" % last["assistant"].strip()[:40])
     homes = HW.highlights(now, limit=5) if HW else []
