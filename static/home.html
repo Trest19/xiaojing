@@ -37,6 +37,10 @@
   .now{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
   .now:before{content:"";width:6px;height:6px;border-radius:50%;background:#4c9c6a;box-shadow:0 0 0 3px rgba(76,156,106,.18)}
   .now.bad:before{background:#c0695b;box-shadow:0 0 0 3px rgba(192,105,91,.18)}
+  .awake{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted)}
+  .awake select{font:inherit;font-size:12px;color:#25485b;border:0;border-radius:999px;
+    background:rgba(255,255,255,.55);padding:4px 8px;max-width:9.2em;cursor:pointer}
+  .awake select:disabled{opacity:.5}
 
   .tank{
     position:relative;flex:1;min-height:520px;border-radius:32px;overflow:hidden;
@@ -337,6 +341,9 @@
     .cm-list{padding:12px 12px 8px}
     .tabs{gap:3px}
     .tab{padding:7px 11px;font-size:12.5px}
+    .top{flex-wrap:wrap;row-gap:6px}
+    .awake span{display:none}
+    .awake select{max-width:9.6em}
   }
   @media (prefers-reduced-motion:reduce){
     *,*:before,*:after{animation:none!important;transition:none!important}
@@ -353,6 +360,10 @@
       <button class="tab" id="tab-day" role="tab" aria-selected="false">我的一天</button>
       <button class="tab" id="tab-talk" role="tab" aria-selected="false">说话</button>
       <button class="tab" id="tab-diary" role="tab" aria-selected="false">本子</button>
+    </div>
+    <div class="awake" id="awakeBox" title="小鲸醒着的档位">
+      <span>醒着</span>
+      <select id="awakeGear" aria-label="醒着档位"></select>
     </div>
     <div class="now" id="now">正在看</div>
   </div>
@@ -1543,6 +1554,77 @@
   $("worldImg").addEventListener("load", function(){
     focusPlace(lastPlace || "水里", true);
   });
+
+  // 「醒着」档位：家里的开关（0 关掉 … 7 一直醒），走 /api/home/act
+  var awakeGearEl = document.getElementById("awakeGear");
+  var awakeBoxEl = document.getElementById("awakeBox");
+  var awakeGearsSig = "";
+  function awakeBoxShow(on){ if (awakeBoxEl) awakeBoxEl.style.display = on ? "" : "none"; }
+  function applyAwakeData(d){
+    if (!d || !d.ok || !awakeGearEl || !(d.gears || []).length) {
+      awakeBoxShow(false);  // 没醒着模块/接口坏：别留个空白下拉
+      return;
+    }
+    awakeBoxShow(true);
+    var sig = JSON.stringify(d.gears || []);
+    if (sig !== awakeGearsSig) {
+      awakeGearsSig = sig;
+      awakeGearEl.textContent = "";
+      (d.gears || []).forEach(function(g){
+        var o = document.createElement("option");
+        o.value = String(g.n);
+        o.textContent = g.n + " " + g.name;
+        awakeGearEl.appendChild(o);
+      });
+    }
+    if (document.activeElement !== awakeGearEl) awakeGearEl.value = String(d.gear);
+    if (awakeBoxEl) awakeBoxEl.title = "醒着档位：" + d.gear + " " + d.name + (d.state ? "（" + d.state + "）" : "");
+  }
+  function fetchWithTimeout(url, opts, ms){
+    opts = opts || {};
+    return new Promise(function(resolve, reject){
+      var ctl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+      var timer = setTimeout(function(){ if (ctl) { try { ctl.abort(); } catch(e){} } reject(new Error("timeout")); }, ms || 8000);
+      var o = {};
+      for (var k in opts) o[k] = opts[k];
+      if (ctl) o.signal = ctl.signal;
+      fetch(url, o).then(function(r){ clearTimeout(timer); resolve(r); },
+                         function(e){ clearTimeout(timer); reject(e); });
+    });
+  }
+  function loadAwake(){
+    return fetchWithTimeout("/api/home/awake", {cache:"no-store"}, 8000)
+      .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(applyAwakeData)
+      .catch(function(){ /* 一时连不上：保留现状，不清空选项 */ });
+  }
+  if (awakeGearEl) {
+    awakeGearEl.addEventListener("blur", function(){ loadAwake(); });
+    awakeGearEl.addEventListener("change", function(){
+      var n = parseInt(awakeGearEl.value, 10);
+      if (isNaN(n)) return;
+      awakeGearEl.disabled = true;
+      fetchWithTimeout("/api/home/act", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({action:"awake", gear:n})}, 10000)
+        .then(function(r){
+          return r.json().catch(function(){ return {}; }).then(function(j){ return {ok: r.ok, j: j || {}}; });
+        })
+        .then(function(x){
+          if (x.ok && x.j.ok) {
+            if (awakeBoxEl) awakeBoxEl.title = "醒着档位：" + x.j.gear + " " + x.j.name;
+          } else if (awakeBoxEl) {
+            awakeBoxEl.title = "换档没成：" + (x.j.error || ("HTTP " + (x.ok ? "?" : "错误")));
+          }
+        })
+        .catch(function(e){
+          if (awakeBoxEl) awakeBoxEl.title = "换档没成：" + ((e && e.message) || e);
+        })
+        .then(function(){ return loadAwake(); })
+        .then(function(){ awakeGearEl.disabled = false; }, function(){ awakeGearEl.disabled = false; });
+    });
+  }
+  loadAwake();
+  setInterval(function(){ if (!document.hidden) loadAwake(); }, 15000);
 
   pollState();
   setInterval(function(){ if (!document.hidden) pollState(); }, 2500);

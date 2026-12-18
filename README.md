@@ -24,9 +24,10 @@
 - **自我与成长**：自我档（`selfview.py`）记她自己选/拒绝/说过的稳定自述（带证据、可退、只在被问时给背景）；成长档（`growth.py`）机器只产有证据的候选，核对后批准生效；不写台词、不新开块名；
 - **家**：一个独立世界时钟下的家（水里、篮子、门口、窗台、被窝、浴盆……），她自己在家里玩、打盹、捡东西、画画、留便签，会犯困关灯睡觉；
 - **生活节拍**：每天自己写日记、整理/遗忘记忆、在合适时机主动找主人说话（每天上限 4 条、间隔 ≥90 分钟）；
+- **醒着时段（多轮思考 / 主动响应）**：`awake.py` 给她一段只属于自己的「醒着时间」——草稿纸上多轮想（可翻记忆 / 想在家里做点什么 / 想对主人说话），写「最终输出」收尾；全天守护 0（关掉）～7（一直醒）共 8 档，家页面顶栏可直接换档，睡着 / 主人在说话 / 超预算自动让路；
 - **一个有界面的使用场景**：网页「小鲸的家」（此刻 / 我的一天 / 说话 / 本子），一键启动（`python run.py`）；
 - **本地模型服务**：自带 OpenAI 兼容端点（模型首次启动自动下载，也可配置成 Ollama 等任意兼容端点）；
-- **质量保障**：480 个单元测试、初始状态冒烟测试、真实运行记录与评估样例。
+- **质量保障**：527 个单元测试、初始状态冒烟测试、真实运行记录与评估样例。
 
 **主流程演示**：`python run.py` → 打开 <http://127.0.0.1:8791/> → 在「说话」页对话、在「此刻」页陪她 → 状态条与「我的一天」实时变化（见下方截图与 `examples/demo_session.md`）。仓库无在线演示站，核心演示材料为截图、真实示例输出与可本地复现的启动流程。
 
@@ -48,7 +49,8 @@ chat_server.py（网页后端 + 对话/玩耍/照片/状态接口）
         ├── home_world.py  家的世界时钟（地点/活动/玩具/架子/便签/睡觉/画画）
         ├── selfview.py    自我档（自选/拒绝/稳定自述；按相关性进【你记得】）
         ├── growth.py      成长档（有证据的候选 -> 人工 --approve 才 active）
-        └── life_tick.py   生活节拍（主动消息、写日记、整理与遗忘记忆）
+        ├── life_tick.py   生活节拍（主动消息、写日记、整理与遗忘记忆）
+        └── awake.py       醒着时段：草稿纸式多轮思考 + 主动响应 + 全天档位（0–7）
 四合一：memory* / narrative（记忆）· emotion / mood（情绪）· desire / satiety / sleep / life（欲望与身体）· scene / focus / semantics / event_v2（场景与理解）· 自我/成长：selfview / growth
 存储：memory/ ping/ ledger/ home/ 全部为普通 JSON / JSONL 文件（运行时生成，不进仓库）
 模型：model_server.py（Qwen3-4B-Instruct-2507 4-bit，OpenAI 兼容）或 config.json 配置的任意兼容端点
@@ -106,7 +108,7 @@ python run.py                        # 启动模型/家的世界/生活节拍/�
 
 ```bash
 python run.py --reset                     # 把 memory/ ping/ ledger/ home/ session/ 归档到 _archive_reset_<时间>/
-python -m unittest discover -s tests      # 480 个单元测试（沙盒临时目录）
+python -m unittest discover -s tests      # 527 个单元测试（沙盒临时目录）
 ```
 
 **最小使用示例**（打开网页后）：
@@ -162,7 +164,7 @@ python -m unittest discover -s tests      # 480 个单元测试（沙盒临时�
 
 ```bash
 python -m unittest discover -s tests
-# Ran 480 tests ... OK
+# Ran 527 tests ... OK
 ```
 
 | 测试文件 | 用例数 | 覆盖范围 |
@@ -175,6 +177,8 @@ python -m unittest discover -s tests
 | `tests/test_drawing.py` | 11 | 涂鸦 SVG 生成与落盘 |
 | `tests/test_self_growth.py` | 14 | 自我/成长：自述抽取正反例与语境过滤、跨天门槛、只认 `her` 自选/拒绝、陈旧退、改口链与成长候选、候选幂等与 approve、相关性注入、锁与并发、吃饭闸门只认真饿 |
 | `tests/test_regressions.py` | 14 | 回归：跨平台单实例锁、模型优先级队列、3000+ 去重截断、身份底线兜底、写事实未知地点/异常 TTL、跨站写与 Host 重绑定拒绝 |
+| `tests/test_awake.py` | 45 | 醒着时段：标记行解析与容错、草稿与「最终输出」、翻记忆/想做/想对主人说、预算与 8 档位、全天守护逐拍容错、原子锁与计数合并、暂停/睡着/卡住/模型失败、dry 演练不落盘 |
+| `tests/test_origin_check.py` | 2 | 家页面写接口同源校验：HTTPS 无端口 Host 也认；跨域/异域名拒绝 |
 
 - **测试方式**：全部 `unittest`，在临时目录沙盒中改各模块路径常量，不触碰仓库/真实数据。
 - **边界与异常**：缺状态文件从默认值启动；重复构建幂等；逗后立刻抱只做安抚且留余味；刚吃饱不喊饿；重复/非中文回复兜底；主客对调被纠正；陌生人边界；模型不可用时网页与家照常工作、聊天接口返回 503 提示——详见 [`examples/evaluation.md`](examples/evaluation.md)。
@@ -202,7 +206,7 @@ python -m unittest discover -s tests
          确定系统边界（状态由真实时间与事件驱动、表现由角色自己决定、机器只守底线）；确定提交要求（无记忆初始状态、
          清除个人与其他成员信息、移除桌宠和外部通讯工具、独立网页场景、自包含一键启动与自动模型下载）；
          对生成结果进行审查、否决与返工验收（如去掉提示词例句避免模板化、把幻觉问题追溯到记忆检索等，见 docs/AI协作记录.md）。
-验证方法及结果：python -m unittest discover -s tests → 480 项全部通过（含 3000 条事件检索 < 0.5s 的性能用例）；
+验证方法及结果：python -m unittest discover -s tests → 527 项全部通过（含 3000 条事件检索 < 0.5s 的性能用例）；
          在独立副本/独立端口上从初始状态首次启动并验证全部核心接口与对话，录制真实输出（examples/demo_session.md）
          与截图（docs/screenshots/）；全仓库扫描无个人/密钥/无关成员残留。
 代表性协作案例或记录位置（如有）：docs/AI协作记录.md（4 个案例：四合一选题、删例句防模板、幻觉改记忆检索、工程整理）。
@@ -230,11 +234,12 @@ xiaojing/
 ├── run.py                 一键启动器（模型/向量/家/节拍/网页）与 --reset
 ├── model_server.py        本地 OpenAI 兼容模型端点（Qwen3-4B-Instruct-2507 4-bit，首次自动下载）
 ├── brain.py / chat_server.py / home_world.py / life_tick.py / ...   核心模块（扁平放置，便于数据与代码同目录）
+├── awake.py               醒着时段（草稿纸多轮思考 + 主动响应 + 全天档位 0–7）
 ├── persona/               初始人格与配置（anchor.md、persona.json、desires.json、self.json、growth.json、concerns*.json）
 ├── static/                网页「小鲸的家」与场景图
 ├── models/piper/          可选语音模型
 ├── vendor/                内嵌账本与 episode 工具
-├── tests/                 480 个单元测试
+├── tests/                 527 个单元测试
 ├── examples/              真实运行记录、评估样例、无凭据配置示例
 └── docs/                  作业说明、使用说明、技术说明、AI 协作记录、截图
 ```

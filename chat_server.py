@@ -536,6 +536,27 @@ def emotion_loop():
             log_line("think loop fail: %s" % e)
 
 
+def awake_payload():
+    """家页面的「醒着」档位控件用：当前档位、档位表、全天模式状态/实时预算。读不到 awake 也不报错。"""
+    try:
+        import awake as AW
+    except Exception as e:
+        return {"ok": False, "error": "awake unavailable: %s" % e}
+    cur = AW.get_gear()
+    gears = []
+    for g in AW.GEARS:
+        gap = g.get("gap")
+        gears.append({"n": g["n"], "name": g["name"], "minutes": g["minutes"],
+                      "steps": g["steps"], "day_say": g["day_say"],
+                      "day_calls": g["day_calls"],
+                      "gap_min": (gap[0] // 60) if gap else None,
+                      "gap_max": (gap[1] // 60) if gap else None})
+    day = AW.HW.read_json(AW.DAY, {}) or {}
+    return {"ok": True, "gear": cur, "name": AW.GEAR_BY_N[cur]["name"], "gears": gears,
+            "state": day.get("state"), "next_due_at": day.get("next_due_at"),
+            "budget": AW._budget_load(time.time())}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json; charset=utf-8", headers=None):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
@@ -664,6 +685,12 @@ class Handler(BaseHTTPRequestHandler):
                            headers={"Cache-Control": "no-store"})
             except ValueError:
                 self._send(400, json.dumps({"error": "bad day"}, ensure_ascii=False))
+        elif p == "/api/home/awake":
+            try:
+                self._send(200, json.dumps(awake_payload(), ensure_ascii=False),
+                           headers={"Cache-Control": "no-store"})
+            except Exception as e:
+                self._send(502, json.dumps({"error": "%s" % e}, ensure_ascii=False))
         elif p.startswith("/home/traces/"):
             self._serve_trace(p[len("/home/traces/"):])
         elif p.startswith("/home/art/"):
@@ -748,7 +775,7 @@ class Handler(BaseHTTPRequestHandler):
             if not o.hostname or not h.hostname:
                 return False
             op = o.port or (443 if o.scheme == "https" else 80)
-            hp = h.port or 80
+            hp = h.port or (443 if o.scheme == "https" else 80)
             return o.hostname.lower() == h.hostname.lower() and op == hp
         except ValueError:
             return False
@@ -1050,7 +1077,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if origin:
             host = self.headers.get("Host") or ""
-            if not host or origin.split("://", 1)[-1] != host:
+            if not host or not self._origin_matches_host(origin, host):
                 self._send(403, json.dumps({"error": "bad origin"}, ensure_ascii=False))
                 return
         site = self.headers.get("Sec-Fetch-Site")
@@ -1098,7 +1125,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if origin:
             host = self.headers.get("Host") or ""
-            if not host or origin.split("://", 1)[-1] != host:
+            if not host or not self._origin_matches_host(origin, host):
                 self._send(403, json.dumps({"error": "bad origin"}, ensure_ascii=False))
                 return
         site = self.headers.get("Sec-Fetch-Site")
@@ -1118,6 +1145,22 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, json.dumps({"error": "bad json"}, ensure_ascii=False))
             return
         action = str((data or {}).get("action") or "")
+        # 「醒着」档位开关（家页面里用）：走已有的 /api/home/act 入口，不新增 POST 路径
+        if action == "awake":
+            try:
+                import awake as AW
+                if (data or {}).get("gear") is not None:
+                    g = AW.set_gear(int(data.get("gear")))
+                    AW.log("档位改成 %d（%s）via 家页面" % (g["n"], g["name"]))
+                    self._send(200, json.dumps({"ok": True, "gear": g["n"], "name": g["name"]},
+                                               ensure_ascii=False),
+                               headers={"Cache-Control": "no-store"})
+                else:
+                    self._send(200, json.dumps(awake_payload(), ensure_ascii=False),
+                               headers={"Cache-Control": "no-store"})
+            except Exception as e:
+                self._send(400, json.dumps({"error": "%s" % e}, ensure_ascii=False))
+            return
         # 家里页面的一起玩也走这里（play.op = start/step/stop）
         if isinstance((data or {}).get("play"), dict):
             play = data["play"]

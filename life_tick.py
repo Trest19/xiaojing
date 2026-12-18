@@ -75,9 +75,20 @@ def read_json(p, default):
         return default
 
 
-def write_life(st):
+def write_life(st, self0=None):
     os.makedirs(PING, exist_ok=True)
-    tmp = LIFE + ".tmp"
+    # 醒着时段（awake.py）可能在本拍跑模型期间也往 life.json 加过主动消息计数：
+    # 写回前按“对方新增量 + 本拍新增量”合并，别把人家刚发的盖掉。
+    try:
+        cur = read_json(LIFE, {}) or {}
+        if self0 is not None and cur.get("day") == st.get("day") and cur.get("self_count") is not None:
+            delta = max(0, int(st.get("self_count") or 0) - int(self0))
+            st["self_count"] = int(cur.get("self_count") or 0) + delta
+            if float(cur.get("last_self_at") or 0) > float(st.get("last_self_at") or 0):
+                st["last_self_at"] = cur.get("last_self_at")
+    except Exception:
+        pass
+    tmp = LIFE + ".%d.tmp" % os.getpid()
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(st, f, ensure_ascii=False, indent=1)
     os.replace(tmp, LIFE)
@@ -754,6 +765,7 @@ def tick_once(dry=False, force_send=False):
         st["self_count"] = 0
         st["flags"] = {}
         st["diary_date"] = st.get("diary_date") or ""
+    self0 = int(st.get("self_count") or 0)
     sleep_st = SL.tick(now)
     sat = S.peek(now)
     sleepy = LIFE_M.sleepiness(now)
@@ -893,7 +905,7 @@ def tick_once(dry=False, force_send=False):
                 home_voice(now, st)
             except Exception as e:
                 log("home voice fail: %s" % e)
-    write_life(st)
+    write_life(st, self0)
     print(send_log or ("asleep" if asleep else "idle"))
     return send_log
 

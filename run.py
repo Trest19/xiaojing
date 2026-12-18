@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""小鲸启动器：起本地模型（可选）、家的世界、生活节拍、网页服务，并打开「小鲸的家」。
+"""小鲸启动器：起本地模型（可选）、家的世界、生活节拍、醒着时段（awake.py --day）、网页服务，并打开「小鲸的家」。
 
 用法：
     python run.py               启动全部并打开浏览器
@@ -120,6 +120,7 @@ def main():
     # 4) 家的世界、生活节拍、网页服务
     spawn([sys.executable, os.path.join(HERE, "home_world.py")], "家的世界")
     spawn([sys.executable, os.path.join(HERE, "life_tick.py")], "生活节拍")
+    spawn([sys.executable, os.path.join(HERE, "awake.py"), "--day"], "醒着时段")
     spawn([sys.executable, os.path.join(HERE, "chat_server.py")], "网页服务")
     for _ in range(30):
         if page_up():
