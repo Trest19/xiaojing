@@ -26,7 +26,7 @@
 - **生活节拍**：每天自己写日记、整理/遗忘记忆、在合适时机主动找主人说话（每天上限 4 条、间隔 ≥90 分钟）；
 - **一个有界面的使用场景**：网页「小鲸的家」（此刻 / 我的一天 / 说话 / 本子），一键启动（`python run.py`）；
 - **本地模型服务**：自带 OpenAI 兼容端点（模型首次启动自动下载，也可配置成 Ollama 等任意兼容端点）；
-- **质量保障**：438 个单元测试、初始状态冒烟测试、真实运行记录与评估样例。
+- **质量保障**：439 个单元测试、初始状态冒烟测试、真实运行记录与评估样例。
 
 **主流程演示**：`python run.py` → 打开 <http://127.0.0.1:8791/> → 在「说话」页对话、在「此刻」页陪她 → 状态条与「我的一天」实时变化（见下方截图与 `examples/demo_session.md`）。仓库无在线演示站，核心演示材料为截图、真实示例输出与可本地复现的启动流程。
 
@@ -106,7 +106,7 @@ python run.py                        # 启动模型/家的世界/生活节拍/�
 
 ```bash
 python run.py --reset                     # 把 memory/ ping/ ledger/ home/ session/ 归档到 _archive_reset_<时间>/
-python -m unittest discover -s tests      # 438 个单元测试（沙盒临时目录）
+python -m unittest discover -s tests      # 439 个单元测试（沙盒临时目录）
 ```
 
 **最小使用示例**（打开网页后）：
@@ -155,13 +155,14 @@ python -m unittest discover -s tests      # 438 个单元测试（沙盒临时�
 - **自我（`selfview.py` → `persona/self.json`）**：只收真实属于她自己的信号——账本里带 `her` 字段的她自己选/拒绝（如等主人、看窗外、摇头、游开；没被选中的活动采样不算），以及她非应激语境下、跨 ≥2 天才稳定的自述（被逗/被问时说的话不算）。存的是事实片段 + 证据（日期/事件引用），不是台词；active ≤5，候选不注入，可 `--retire`。
 - **成长（`growth.py` → `persona/growth.json`）**：`refresh()` 只把有证据的真实变化放进候选（拒绝/躲开跨 ≥3 天、和家人说话跨 ≥2 天、前窗覆盖够的新习惯、她的成长自述），**不自动注入**；人工核对证据后用 `python growth.py --approve <id> --text "一句话"` 才成为 active（默认 ≤3 条）。
 - **怎么让她看到**：不新开【】块。自我只在被问到相关的事时（喜欢/怕/平时/不要/什么样），以第二人称背景 1–2 行进已有的【你记得】块；成长只在被问成长/关系/变化类问题时进已有的【后来长出来的】块，平常不出现——避免给 4B 例句变复读模板。
+- **改口链**：她后来说了相反的说法（喜欢↔不喜欢同一对象）时，旧条标 `retired`（原因「后来说法变了」）并记 `superseded_by`，新条记 `supersedes`；`growth.refresh()` 会从改口链产一条 `change` 候选（「以前…后来…」+ 前后证据），仍由人审 `--approve` 后才生效。
 - 查看/管理：`GET /api/self`；`python selfview.py --list|--observe|--retire`；`python growth.py --list|--refresh|--approve <id> --text "…"|--retire`。每天刷新一次（`life_tick`），聊天回复后也会顺手收一句非应激自述；共用 `safestore.py` 的文件锁 + 原子写。
 
 ## 五、测试与结果
 
 ```bash
 python -m unittest discover -s tests
-# Ran 438 tests ... OK
+# Ran 439 tests ... OK
 ```
 
 | 测试文件 | 用例数 | 覆盖范围 |
@@ -172,7 +173,7 @@ python -m unittest discover -s tests
 | `tests/test_semantics.py` | 20 | 语义角色：主客、肯定否定、双重否定、条件、问句 |
 | `tests/test_memory_events.py` | 20 | 事件记忆幂等/首次/遗忘可回退/三态检索/身世/性能（3000 条事件检索 < 0.5 秒） |
 | `tests/test_drawing.py` | 11 | 涂鸦 SVG 生成与落盘 |
-| `tests/test_self_growth.py` | 12 | 自我/成长：自述抽取正反例与语境过滤、跨天门槛、只认 `her` 自选/拒绝、陈旧退、候选幂等与 approve、相关性注入、锁与并发 |
+| `tests/test_self_growth.py` | 13 | 自我/成长：自述抽取正反例与语境过滤、跨天门槛、只认 `her` 自选/拒绝、陈旧退、改口链与成长候选、候选幂等与 approve、相关性注入、锁与并发 |
 
 - **测试方式**：全部 `unittest`，在临时目录沙盒中改各模块路径常量，不触碰仓库/真实数据。
 - **边界与异常**：缺状态文件从默认值启动；重复构建幂等；逗后立刻抱只做安抚且留余味；刚吃饱不喊饿；重复/非中文回复兜底；主客对调被纠正；陌生人边界；模型不可用时网页与家照常工作、聊天接口返回 503 提示——详见 [`examples/evaluation.md`](examples/evaluation.md)。
@@ -200,7 +201,7 @@ python -m unittest discover -s tests
          确定系统边界（状态由真实时间与事件驱动、表现由角色自己决定、机器只守底线）；确定提交要求（无记忆初始状态、
          清除个人与其他成员信息、移除桌宠和外部通讯工具、独立网页场景、自包含一键启动与自动模型下载）；
          对生成结果进行审查、否决与返工验收（如去掉提示词例句避免模板化、把幻觉问题追溯到记忆检索等，见 docs/AI协作记录.md）。
-验证方法及结果：python -m unittest discover -s tests → 438 项全部通过（含 3000 条事件检索 < 0.5s 的性能用例）；
+验证方法及结果：python -m unittest discover -s tests → 439 项全部通过（含 3000 条事件检索 < 0.5s 的性能用例）；
          在独立副本/独立端口上从初始状态首次启动并验证全部核心接口与对话，录制真实输出（examples/demo_session.md）
          与截图（docs/screenshots/）；全仓库扫描无个人/密钥/无关成员残留。
 代表性协作案例或记录位置（如有）：docs/AI协作记录.md（4 个案例：四合一选题、删例句防模板、幻觉改记忆检索、工程整理）。
@@ -232,7 +233,7 @@ xiaojing/
 ├── static/                网页「小鲸的家」与场景图
 ├── models/piper/          可选语音模型
 ├── vendor/                内嵌账本与 episode 工具
-├── tests/                 438 个单元测试
+├── tests/                 439 个单元测试
 ├── examples/              真实运行记录、评估样例、无凭据配置示例
 └── docs/                  作业说明、使用说明、技术说明、AI 协作记录、截图
 ```

@@ -203,6 +203,31 @@ class GrowthFlowTest(_Sandbox):
         G.refresh(now)
         self.assertFalse(any("学会飞" in c["fact"] for c in G.candidates()))
 
+    def test_change_of_mind_links_and_proposes_growth(self):
+        t1 = _ts("2026-12-16", 10)
+        t2, t3, t4 = t1 + 86400, t1 + 2 * 86400, t1 + 3 * 86400
+        for t in (t1, t2):
+            SV.notice_reply("我喜欢小黄鸭。", t, user="今天我们一起玩吧")
+        self.assertIn("喜欢小黄鸭", [it["fact"] for it in SV.active()])
+        for t in (t3, t4):
+            SV.notice_reply("我不喜欢小黄鸭。", t, user="今天我们一起玩吧")
+        items = SV._load()["items"]
+        old = [it for it in items if it.get("fact") == "喜欢小黄鸭"][0]
+        new = [it for it in items if it.get("fact") == "不喜欢小黄鸭"][0]
+        self.assertEqual(new.get("status"), "active")
+        self.assertEqual(old.get("status"), "retired")
+        self.assertEqual(old.get("retire_reason"), "后来说法变了")
+        self.assertEqual(old.get("superseded_by"), new.get("id"))
+        self.assertIn(old.get("id"), new.get("supersedes") or [])
+        r = G.refresh(t4)
+        self.assertTrue(r.get("ok"), r)
+        changes = [c for c in G.candidates() if c.get("kind") == "change"]
+        self.assertTrue(any("以前喜欢小黄鸭" in c["fact"] and "后来不喜欢小黄鸭" in c["fact"] for c in changes), changes)
+        snap = json.dumps(changes, ensure_ascii=False, sort_keys=True)
+        G.refresh(t4)
+        changes2 = [c for c in G.candidates() if c.get("kind") == "change"]
+        self.assertEqual(snap, json.dumps(changes2, ensure_ascii=False, sort_keys=True))
+
 
 class PromptAndCompatTest(_Sandbox):
     def test_system_prompt_and_growth_compat(self):

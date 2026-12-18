@@ -445,6 +445,33 @@ def refresh(now=None, dry=False):
                 ref = "self:%s:%s" % (day, hashlib.md5((day + "|" + t).encode("utf-8")).hexdigest()[:10])
                 for e in extract_growth(t):
                     changed += 1 if _propose(items, e["kind"], e["fact"], day, at, ref, t, "said") else 0
+            # 5) 改口链：她说过的相反说法（self.json 旧条被新条顶掉、留了 superseded_by）
+            try:
+                sd = SS.read_json(os.path.join(ROOT, "persona", "self.json"), {"items": []})
+                sits = sd.get("items") if isinstance(sd.get("items"), list) else []
+                by_id = {it.get("id"): it for it in sits if isinstance(it, dict)}
+                for old in sits:
+                    if not isinstance(old, dict) or old.get("kind") != "say":
+                        continue
+                    if old.get("retire_reason") != "后来说法变了":
+                        continue
+                    new = by_id.get(old.get("superseded_by"))
+                    if not new:
+                        continue
+                    day0 = new.get("since") or ""
+                    if not day0:
+                        continue
+                    fact = _clip("以前%s，后来%s" % (old.get("fact") or "", new.get("fact") or ""), MAX_TEXT)
+                    days = sorted(set(old.get("days") or []) | set(new.get("days") or []))
+                    at = float(new.get("last_seen") or old.get("last_seen") or now)
+                    quote = "%s -> %s" % (old.get("fact") or "", new.get("fact") or "")
+                    changed += 1 if _propose(items, "change", fact, day0, at,
+                                             "self-change:%s>%s" % (old.get("id"), new.get("id")),
+                                             quote, "said", days_list=days,
+                                             hits=max(1, int(new.get("hits") or 1)),
+                                             absolute=True) else 0
+            except Exception:
+                pass
             if changed and not dry:
                 _save({"items": items})
             return {"ok": True, "changed": changed,

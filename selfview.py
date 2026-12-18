@@ -334,6 +334,39 @@ def _say_obj(sub, fact):
     return f
 
 
+def _resolve_conflicts(items, now_ts):
+    """相反说法（喜欢↔不喜欢 同一对象）：留新的，旧条退掉并留下改口链（superseded_by / supersedes）。"""
+    act = [it for it in items if it.get("kind") == "say" and it.get("status") == "active"]
+    any_changed = False
+    for a in list(act):
+        if a.get("status") != "active" or a.get("sub") not in ("like", "dislike"):
+            continue
+        obj = _say_obj(a.get("sub"), a.get("fact"))
+        for b in act:
+            if b is a or b.get("status") != "active":
+                continue
+            if b.get("sub") not in ("like", "dislike") or b.get("sub") == a.get("sub"):
+                continue
+            if _say_obj(b.get("sub"), b.get("fact")) != obj:
+                continue
+            if float(a.get("last_seen") or 0) <= float(b.get("last_seen") or 0):
+                older, newer = a, b
+            else:
+                older, newer = b, a
+            if older.get("status") != "active":
+                continue
+            older["status"] = "retired"
+            older["retired_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now_ts))
+            older["retire_reason"] = "后来说法变了"
+            older["superseded_by"] = newer.get("id")
+            older["superseded_at"] = newer.get("since") or older["retired_at"]
+            sup = newer.setdefault("supersedes", [])
+            if older.get("id") and older["id"] not in sup:
+                sup.append(older["id"])
+            any_changed = True
+    return any_changed
+
+
 def _reconcile(items, now, dry=False):
     # A. 自选/拒绝（her 字段）
     groups = _scan_her_choices(now, days=7)
@@ -398,22 +431,8 @@ def _reconcile(items, now, dry=False):
             it["status"] = "active"
         elif it.get("status") != "active":
             it["status"] = "candidate"
-    # C. 相反说法（喜欢↔不喜欢 同一对象）：留新的
-    act = [it for it in items if it.get("kind") == "say" and it.get("status") == "active"]
-    for a in list(act):
-        if a.get("sub") not in ("like", "dislike"):
-            continue
-        obj = _say_obj(a.get("sub"), a.get("fact"))
-        for b in act:
-            if b is a or b.get("sub") not in ("like", "dislike") or b.get("sub") == a.get("sub"):
-                continue
-            if _say_obj(b.get("sub"), b.get("fact")) != obj:
-                continue
-            older, newer = (a, b) if float(a.get("last_seen") or 0) < float(b.get("last_seen") or 0) else (b, a)
-            if older.get("status") == "active":
-                older["status"] = "retired"
-                older["retired_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now_ts))
-                older["retire_reason"] = "后来说法变了"
+    # C. 相反说法（喜欢↔不喜欢 同一对象）：留新的，旧条留改口链
+    _resolve_conflicts(items, now_ts)
     _rebalance(items)
     return len(groups), len(sgroups)
 
@@ -499,6 +518,7 @@ def notice_reply(text, now=None, user=""):
                     it["status"] = "candidate"
                 changed += 1
             if changed:
+                _resolve_conflicts(items, now)
                 _rebalance(items)
                 _save({"items": items})
             return changed
