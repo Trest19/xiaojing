@@ -118,17 +118,18 @@ AWAKE_RULES = (
     "- 「想做：选项」——待会儿在家里做点什么（选项：%s）。\n"
     "- 「想对主人说：话」——对着主人说的，会发到说话区，主人能收到。想跟主人说话就用这一行。\n"
     "- 「最终输出：…」——这段就到这儿；这句只留在你自己纸上，不会发给主人（想让主人看到，就另写一行「想对主人说：…」）。\n"
-    "像你自己在心里想事情那样写就行。"
+    "像你自己在心里想事情那样写就行。\n"
+    "草稿里只写眼前真的知道的事：没在【翻记忆】里看到的事，别编“昨天/上次/以前”发生过什么；想不起来就写不知道或写眼前。"
 ) % "｜".join("%s%s" % (k, n) for k, n in DO_OPTIONS)
 
 _MARK_RE = re.compile(
-    r"^[\s\-\*•·>「」『』«»“”\"']*(最终输出|翻记忆|查记忆|想做|去做|[想]?对[^\s:：]{1,3}说)[\s\*」』»”\"']*[:：]\s*(.*)$"
+    r"^[\s\-\*•·>「」『』«»“”\"']*(最终输出|最終輸出|翻记忆|查记忆|想做|去做|[想]?对[^\s:：]{1,3}说)[\s\*」』»”\"']*[:：]\s*(.*)$"
 )
 
 
 def _mark_kind(tag):
     """标记词 → 动作；「想对主人说」小模型常写成 主机/主任，凡是「对…说」都当对主人说。"""
-    if tag == "最终输出":
+    if tag in ("最终输出", "最終輸出"):
         return "final"
     if tag in ("翻记忆", "查记忆"):
         return "recall"
@@ -203,10 +204,26 @@ def _budget_add_session(now):
     _budget_save(b)
 
 
+def _clean_out(text, limit=80):
+    """出嘴/入草稿前统一清洗：去 HTML/外文/繁转简/引号/括号/多余句子；至少 2 个汉字才留。"""
+    s = str(text or "").strip()
+    s = re.sub(r"<[^>]{0,200}>", "", s)
+    s = re.sub(r"&(?:lt|gt|amp|nbsp|quot|#\d+);", "", s)
+    s = re.sub(r"[“”\"「」『』]", "", s)
+    try:
+        s = brain.polish(s)
+    except Exception:
+        pass
+    s = re.sub(r"[“”\"「」『』]", "", s).strip()
+    if len(re.findall(r"[\u4e00-\u9fff]", s)) < 2:
+        return ""
+    return s[:limit]
+
+
 def _clean_note(text):
     s = _BULLET_RE.sub("", str(text or "")).strip()
-    s = s.strip("“”\"")
-    return s[:120]
+    return _clean_out(s, 120)
+
 
 
 def parse_reply(raw):
@@ -329,6 +346,7 @@ def _read_new_messages(sess):
 
 def _search_memory(q):
     try:
+        q = _clean_out(q, 120) or q
         out = M.recall(q) or ""
         return [ln.lstrip("- ").strip() for ln in out.splitlines() if ln.strip()][:3]
     except Exception as e:
@@ -338,9 +356,14 @@ def _search_memory(q):
 
 def _send_her_say(text, sess, dry, no_send, now=None):
     now = time.time() if now is None else now
-    text = str(text or "").strip().strip("“”\"")[:80]
+    text = _clean_out(text, 80)
     if not text:
         return {"ok": False, "why": "empty"}
+    try:
+        if brain.check_reply(text, "", "主人"):
+            return {"ok": False, "why": "gate", "text": text}
+    except Exception:
+        pass
     try:
         if LT.too_similar(text, LT.last_self_texts(3)):
             return {"ok": False, "why": "similar", "text": text}
@@ -724,6 +747,19 @@ def run_session(minutes=None, dry=False, no_send=False, clock=None, sleeper=None
                     actions["想做"] = r
                 elif kind == "final":
                     finished = True
+                    val = _clean_out(val, 160)
+                    try:
+                        bad_final = (not val) or bool(brain.check_reply(val, "", "主人"))
+                    except Exception:
+                        bad_final = not val
+                    if bad_final:
+                        val = ""
+                        for dline in reversed(sess.get("draft") or []):
+                            dv = _clean_out(dline, 160)
+                            if dv:
+                                val = dv
+                                break
+                        val = val or "主人～"
                     sess["final_output"] = val
                     actions["最终输出"] = val
             if actions:

@@ -96,6 +96,9 @@ def _preds(clause):
                 continue
             if pred == "leave" and tok == "走" and (nxt == "饭" or prev in "抢拿端收没带"):
                 continue
+            if pred == "leave" and tok == "走" and re.fullmatch(r"那?走", clause):
+                # “那走，带你去玩”是招呼一起走，不是谁离开
+                continue
             if pred == "feed" and tok == "喂":
                 if not (nxt and re.match(r"我|你|他|她|鲸|小|宝|饭|口", nxt)):
                     # “喂，你好”是招呼，不是喂饭

@@ -858,8 +858,14 @@ def tick_once(dry=False, force_send=False):
         # 主动消息
         last_self = float(st.get("last_self_at") or 0)
         last_try = float(st.get("last_try_at") or 0)
+        lt_now = time.localtime(now)
+        mins_now = lt_now.tm_hour * 60 + lt_now.tm_min
+        morning_due = (7 * 60 + 10 <= mins_now < 9 * 60
+                       and not ((st.get("flags") or {}).get("morning")))
+        # 早安每天一次，不被其他主动消息/醒着时段的条数顶掉
         can = (now - last_self >= MIN_GAP and now - last_user >= USER_COOLDOWN
-               and int(st.get("self_count") or 0) < SELF_CAP and now - last_try >= 600)
+               and (int(st.get("self_count") or 0) < SELF_CAP or morning_due)
+               and now - last_try >= 600)
         if (force_send or can) and model_up():
             reason = decide_reason(st, now, sat, lonely, moodv, want_texts) if not force_send else "small"
             if em and em.get("type") in ("anger", "wronged", "sad") and (em.get("i") or 0) >= 0.35 and not force_send:

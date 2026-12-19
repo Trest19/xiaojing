@@ -66,7 +66,8 @@ def _build(user, speaker="主人", op="", em=None, scene_text="", sight=False, h
         return "主人只是出去办点事、还会回来的（亲了你/让你好好的）：可以舍不得、说等他回来、要再亲一下，别说“丢下我/不要我”。"
     if speaker == "主人" and not re.search(r"[?？]|吗|了没", u) and not re.search(
             r"洗完(?:澡)?(?:啦|了)|洗好(?:啦|了)|已经洗", u) and re.search(
-            r"(?:来|去|该|要|快)洗澡|洗澡(?:啦|吧|哦|咯)", u):
+            r"(?:来|去|该|要|快|过来|准备)(?:一起)?洗(?:个)?澡|洗(?:个)?澡(?:啦|吧|哦|咯)|"
+            r"(?:来|去|进|到|回)(?:浴盆|浴缸)", u):
         return "主人是叫你去洗澡（不是主人自己洗）：别问“主人要洗澡？”，答应、说有点怕水或想先玩一下都行，短一句。"
     if em and em.get("type") in ("anger", "wronged", "sad", "fear") and float(em.get("i") or 0) >= 0.45:
         target = em.get("target") or ""

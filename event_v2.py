@@ -44,7 +44,7 @@ CORRECT_RE = re.compile(r"不对(?![不对])|错了|不是这样|(?:不要|别|�
 TEASE_RE = re.compile(r"笨|傻|坏小鲸|坏蛋|小坏蛋|像只|像条|真坏|好坏|笑你|土豆")
 PRAISE_RE = re.compile(r"真乖|好乖|乖乖(?![睡觉])|可爱|喜欢你|喜欢小鲸|喜欢鲸鲸|"
                        r"真棒|棒棒|厉害|好看|漂亮|乖")
-SLEEP_CTX_RE = re.compile(r"睡觉|睡吧|晚安|困了|睡一下|睡一觉")
+SLEEP_CTX_RE = re.compile(r"睡觉|睡吧|晚安|困了|睡一下|睡一觉|乖乖?睡|先去?睡|快睡")
 EXPLICIT_FEED_RE = re.compile(
     r"喂你|喂饭|喂白饭|喂大白饭|开饭|吃饭啦|吃饭了(?!吗|没|么)|吃口饭|来吃|吃吧|"
     r"来[，,]?\s*(?:宝宝|小鲸|鲸鲸)?\s*吃|"
@@ -69,8 +69,9 @@ NO_FEED_RE = re.compile(r"不(?:用|要|想|能|会|给)[^。！？]{0,6}(?:喂|
 REJECT_RE = re.compile(r"不要你了|不想要你|不爱你了|不喜欢你了|把你送走|扔了你|丢掉你|"
                        r"不养你|讨厌你|你走吧|别烦我|烦人|滚开|滚蛋|闭嘴|去死")
 RETURN_RE = re.compile(r"我回来了|我回来啦|我回来|回来啦|我到家|我回家啦")
-LEAVE_RE = re.compile(r"我出去|我走了|(?<![飞跑溜滑飘逃])走了|(?<![飞跑溜滑飘逃])走啦|出门|离开|我去忙|一会儿回来|等下回来|"
-                      r"要上课|去上课|要上班|去上班")
+LEAVE_RE = re.compile(r"我出去|出去(?:了|啦|一下|有点事|一趟|办点事|哦)?|我走了|"
+                      r"(?<![飞跑溜滑飘逃那])走了|(?<![飞跑溜滑飘逃那])走啦|"
+                      r"出门|离开|我去忙|一会儿回来|等下回来|要上课|去上课|要上班|去上班")
 PLAY_RE = re.compile(r"陪我玩|一起玩|玩一会儿|玩会儿|玩游戏|做游戏|藏猫猫|捉迷藏")
 PERMISSION_RE = re.compile(
     r"她[^。！？]{0,12}(?:可以|能|会|也是|是)[^。！？]{0,6}(?:喂|给)|"
@@ -143,7 +144,9 @@ def sem_op(t, family=None, speaker="主人"):
     except Exception:
         return None
     props = [p for p in props if not p["aside"]]
-    lv = [p for p in props if p["pred"] == "leave"]
+    # 离开只认主人/小鲸（或无主语）的命题：*走了/那走 不算谁离开
+    lv = [p for p in props if p["pred"] == "leave"
+          and p.get("agent") in ("主人", "小鲸", None)]
     if lv:
         if any(p["pol"] > 0 and p["modality"] == "statement" for p in lv):
             return "leave"

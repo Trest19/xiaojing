@@ -460,15 +460,30 @@ def day_summary(day, rows=None):
            and r.get("op") == "say"
            and not re.search(r"[\uac00-\ud7af\u3040-\u30ffA-Za-z]", str(r.get("text") or ""))]
     key = lambda r: (-_f(r.get("salience")), -_f(r.get("at")))
-    picks, seen = [], set()
-    for r in sorted(primary, key=key) + sorted(own, key=key):
+    ordered = sorted(primary, key=key) + sorted(own, key=key)
+    picks, seen, kinds = [], set(), set()
+    # 先每种类别取一条（避免一天四张画把喂饭/玩耍全挤掉），不够 3 条再按重要度补
+    for r in ordered:
         t = _fmt(r)
         if not t or t in seen:
             continue
+        k = r.get("kind") or "say"
+        if k in kinds:
+            continue
         seen.add(t)
+        kinds.add(k)
         picks.append(t)
         if len(picks) >= 3:
             break
+    if len(picks) < 3:
+        for r in ordered:
+            t = _fmt(r)
+            if not t or t in seen:
+                continue
+            seen.add(t)
+            picks.append(t)
+            if len(picks) >= 3:
+                break
     return _clean("；".join(picks), 120)
 
 

@@ -2,11 +2,11 @@
 
 本项目的验证分三层：**单元测试**（可重复、沙盒）、**真实运行记录**（初始状态 + 本地 4B 模型）、**手工边界检查**。下面如实列出结果，包括不理想的地方。
 
-## 一、自动化测试（527 项，全部通过）
+## 一、自动化测试（534 项，全部通过）
 
 ```bash
 python -m unittest discover -s tests
-# Ran 527 tests ... OK
+# Ran 534 tests ... OK
 ```
 
 | 文件 | 用例数 | 覆盖 |
@@ -18,7 +18,7 @@ python -m unittest discover -s tests
 | `tests/test_memory_events.py` | 26 | 事件记忆：幂等、首次标记、遗忘可回退、三态检索、身世、性能 |
 | `tests/test_drawing.py` | 11 | 涂鸦生成与落盘 |
 | `tests/test_self_growth.py` | 14 | 自我档与成长档：自述筛选、跨天门槛、改口链、候选审批与注入、锁与并发 |
-| `tests/test_regressions.py` | 14 | 回归：跨平台单实例、模型优先级队列、3000+ 去重、身份底线、写事实校验、跨站/Host 保护 |
+| `tests/test_regressions.py` | 21 | 回归：跨平台单实例、模型优先级队列、3000+ 去重、身份底线、写事实校验、跨站/Host 保护 |
 
 代表性用例（名称可直接在测试文件里搜到）：
 
@@ -73,7 +73,7 @@ python -m unittest discover -s tests
 ## 四、怎么自己验证
 
 ```bash
-python -m unittest discover -s tests     # 527 项单元测试
+python -m unittest discover -s tests     # 534 项单元测试
 python run.py                            # 从初始状态真实运行，打开 http://127.0.0.1:8791/
 python run.py --reset                    # 归档当前数据，回到初始状态重新测
 ```

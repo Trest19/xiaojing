@@ -458,7 +458,8 @@ def bath_invite_issue(text, content, speaker):
     c = content or ""
     if re.search(r"[?？]|吗|了没", c) or re.search(r"洗完(?:澡)?(?:啦|了)|洗好(?:啦|了)|已经洗", c):
         return []
-    if not re.search(r"(?:来|去|该|要|快)洗澡|洗澡(?:啦|吧|哦|咯)", c):
+    if not re.search(r"(?:来|去|该|要|快|过来|准备)(?:一起)?洗(?:个)?澡|洗(?:个)?澡(?:啦|吧|哦|咯)|"
+                     r"(?:来|去|进|到|回)(?:浴盆|浴缸)", c):
         return []
     if re.search(r"主人(?:要|去|先|自己)?洗澡|主人洗", text or ""):
         return ["是主人叫你去洗澡，不是主人要洗澡：别问“主人要洗澡？”，答应、说有点怕水或想先玩一下都行"]
@@ -468,10 +469,11 @@ def bath_invite_issue(text, content, speaker):
 _CHAT_BATH_DONE_RE = re.compile(
     r"洗(?:完|好)澡(?:啦|了|咯|[，,。！!])|洗好啦|洗好了|洗完了")
 _CHAT_BATH_START_RE = re.compile(
-    r"(?:带|抱|陪|领)(?:你|小鲸)?(?:去)?洗澡"
-    r"|(?:进|到|去)(?:浴盆|浴缸)|(?:放|加)(?:好)?洗澡水|放水(?:啦|了|咯)?"
-    r"|(?:给|帮|陪)(?:你|小鲸)?洗澡"
-    r"|(?:来|去|该|要|快)洗澡(?:啦|吧|哦|咯)?")
+    r"(?:带|抱|陪|领)(?:你|小鲸)?(?:去|来|进)?(?:洗(?:个)?澡|洗澡)"
+    r"|(?:来|去|进|到|回)(?:浴盆|浴缸)|(?:放|加)(?:好)?洗澡水|放水(?:啦|了|咯)?"
+    r"|(?:给|帮|陪)(?:你|小鲸)?洗(?:个)?澡"
+    r"|(?:来|去|该|要|快|过来|准备|一起)(?:一起)?洗(?:个)?澡(?:啦|吧|哦|咯|了)?"
+    r"|洗(?:个)?澡(?:吧|啦|哦|咯)")
 
 
 def bath_chat_mode(content, speaker="主人"):
@@ -633,13 +635,18 @@ def rice_issue(text, prev_texts, user_text, hungry=False):
 
 def trim_sentences(text, limit=2):
     depth = 0
+    quote = 0
     n = 0
     for i, ch in enumerate(text):
         if ch in "（(":
             depth += 1
         elif ch in "）)":
             depth = max(0, depth - 1)
-        elif ch in "。！？!?～~" and depth == 0:
+        elif ch in "“「『":
+            quote += 1
+        elif ch in "”」』":
+            quote = max(0, quote - 1)
+        elif ch in "。！？!?" and depth == 0 and quote == 0:
             n += 1
             if n >= limit:
                 return text[:i + 1]
@@ -892,12 +899,20 @@ def sleep_talk(text):
     return bool(SLEEP_TALK_RE.search(t))
 
 
-OWNER_SLEEP_RE = re.compile(r"去睡|快睡|睡觉吧|睡吧|该睡了|晚安")
+OWNER_SLEEP_RE = re.compile(r"去睡|快睡|睡觉吧|睡吧|该睡了|晚安|乖乖?睡|先睡|快睡觉|睡一觉")
 
 
 def owner_says_sleep(speaker, content):
     """主人是不是在让她去睡（不是问她想不想睡）。"""
     return speaker == "主人" and bool(OWNER_SLEEP_RE.search(content or ""))
+
+
+def reply_means_sleep(text, speaker, content, sleepy):
+    """这一轮要不要睡：她说了要睡且够困，或主人明确说晚安/睡吧而她没有拒绝。"""
+    if NO_SLEEP_RE.search(text or ""):
+        return False
+    return bool((sleep_talk(text) and float(sleepy or 0) >= 50)
+                or owner_says_sleep(speaker, content))
 
 
 PLAY_WORD = {"bubble": "吹泡泡", "peekaboo": "躲猫猫",
@@ -928,13 +943,14 @@ def play_now_text(play):
 def do_turn(user_text, sight="", channel="", play=None):
     now = time.time()
     SL.tick(now)
-    if SL.is_asleep(now):
+    speaker, content = split_speaker(user_text)
+    if SL.is_asleep(now) and speaker == "主人":
+        # 睡着时只有主人能叫醒
         SL.wake(now, "message", channel or "chat")
     try:
         EM.sync_home(now)
     except Exception:
         pass
-    speaker, content = split_speaker(user_text)
     spoken, acts = extract_actions(content)
     action_text = ("%s对你：%s" % (
         "主人" if speaker == "主人" else speaker, action_line(acts))) if acts else ""
@@ -1009,7 +1025,7 @@ def do_turn(user_text, sight="", channel="", play=None):
     sat = S.tick(now)
     if "feed" in event_ops and speaker != "陌生人":
         sat = S.feed(now=now)
-    if speaker == "主人":
+    if speaker == "主人" and op != "leave":
         write_json(LAST_HUMAN, {"at": now})
     desires, levels = D.tick(now)
     dline, dgate = D.line(desires, levels, sat)
@@ -1190,6 +1206,8 @@ def do_turn(user_text, sight="", channel="", play=None):
             text = strip_identity(text)
         if not CJK_RE.search(text or ""):
             text = fallback_reply(op, bool(action_text), speaker)
+    if check_reply(text, content, speaker):
+        text = fallback_reply(op, bool(action_text), speaker)
     try:
         SV.notice_reply(text, now, user=query)
     except Exception:
@@ -1210,8 +1228,7 @@ def do_turn(user_text, sight="", channel="", play=None):
              "act_ops": event_ops[1:],
              "emo": (em or {}).get("type"), "emo_i": (em or {}).get("i"),
              "reply": text, "len": len(text or "")})
-    if sleep_talk(text) and (LIFE.sleepiness(now) >= 50
-                             or owner_says_sleep(speaker, content)):
+    if reply_means_sleep(text, speaker, content, LIFE.sleepiness(now)):
         SL.sleep(now, "model", text)
     # 对话改了状态（醒了/睡了/吃了/画了）：家里的图立刻跟上，不等下一拍
     try:

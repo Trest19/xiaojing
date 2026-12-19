@@ -106,7 +106,7 @@ ACTIVITIES = [
          op="home_rest", verb="缩在篮子里打盹", weight=1),
     dict(key="swim", place="水里", doing="游来游去", holding=None, mins=(4, 8),
          op="home_play", verb="在水里慢慢游来游去", weight=2),
-    dict(key="bath", place="浴盆", doing="拍水", holding="小黄鸭", mins=(5, 9),
+    dict(key="bath", place="浴盆", doing="拍水", holding=None, mins=(5, 9),
          op="home_play", verb="在浴盆里拍水", weight=0.3),
     dict(key="ball", place="水里", doing="顶小球", holding=None, mins=(4, 8),
          op="home_play", verb="用头顶着蓝球在水面上滚", weight=2, effect="ball"),
@@ -391,7 +391,8 @@ def choose_plan(st, ctx, seed):
         if k in ("door", "window"):
             w += 3.0 if (ctx["master_here"] or ctx["lonely"] >= 65) else 0
         if k == "bath":
-            w = 0.1
+            # 浴盆只能在真的被放进去/已经在浴盆时才有；平时不能凭空抽到“在浴盆拍水”
+            w = 0.1 if (st.get("place") == "浴盆" or st.get("activity_key") == "bath") else 0
         if k == "ball":
             w += 0.8 if 7 <= hour < 21 else -0.4
             w += 0.4 if ctx["belly"] >= 55 else 0
@@ -707,9 +708,13 @@ def _apply_plan(st, plan, ctx, now, rng, dry=False):
                        values={"ball": toy["state"]})
     elif plan.get("effect") == "duck":
         duck = st["toys"].get("duck") or {}
-        duck["place"] = rng.choice(("篮子边", "水草旁", "石头旁边", "浴盆边"))
+        spots = ("篮子边", "水草旁", "石头旁边")
+        if st.get("place") == "浴盆" or st.get("activity_key") == "bath":
+            spots = spots + ("浴盆边",)
+        duck["place"] = rng.choice(spots)
         duck["state"] = "浮着"
         st["toys"]["duck"] = duck
+        st["holding"] = None  # 已经把鸭子放到别处了，不能再同时算在手里
         verb = HL.pick("effect_duck", ctx, st, rng,
                        fallback="把小黄鸭藏到%s，自己缩在篮子里偷看" % duck["place"],
                        values={"duck": duck["place"]})
@@ -943,6 +948,8 @@ TRAD2SIMP[0xc548] = "安"  # 韩文“안”被模型当成“安”写出来
 TRAD2SIMP[ord("舉")] = "举"
 TRAD2SIMP[ord("葉")] = "叶"
 TRAD2SIMP[ord("沒")] = "没"
+TRAD2SIMP[ord("緊")] = "紧"
+TRAD2SIMP[ord("終")] = "终"
 
 
 def sanitize_her_line(line):
@@ -1179,6 +1186,7 @@ def _act_apply(st, ctx, now, data, meta=None):
     if action == "bath":
         st["place"] = "浴盆"
         st["doing"] = "拍水"
+        st["holding"] = None
         st["activity_key"] = "bath"
         st["do_until"] = now + 6 * 60
         if meta is not None:
@@ -1321,6 +1329,7 @@ def _act_by_her(st, ctx, now, action, dec, rng, meta=None):
                 # 嘴上在拒绝、却被主人抱进了浴盆：落成“被主人洗了澡”的事实（不是她开心游进去的）
                 st["place"] = "浴盆"
                 st["doing"] = "洗澡"
+                st["holding"] = None
                 st["activity_key"] = "bath"
                 st["do_until"] = now + 6 * 60
                 if meta is not None:
@@ -1328,6 +1337,7 @@ def _act_by_her(st, ctx, now, action, dec, rng, meta=None):
                 return "home_bath", "主人把你抱进浴盆，给你洗了澡"
             st["place"] = "浴盆"
             st["doing"] = "拍水"
+            st["holding"] = None
             st["activity_key"] = "bath"
             st["do_until"] = now + 6 * 60
             if meta is not None:
@@ -1770,10 +1780,13 @@ _SCENE_SKIP_RE = re.compile(
     r"想|打算|准备|等会儿?|待会儿?|一会儿|明天|下次|以后|如果|要是|希望|梦|梦见|"
     r"昨天|刚才|以前|之前|上次|小时候|好不好|要不要|能不能|可不可以|行不行|"
     r"[?？]|吗|什么|哪|谁|别|不要|不想|不去|不玩|不洗|没|未|不在|没有|不同意|怕")
-_SCENE_LAMP_OFF_RE = re.compile(r"关灯|灯关了|把灯关|关掉灯|熄灯|灯灭了")
-_SCENE_LAMP_ON_RE = re.compile(r"开灯|灯开了|把灯打开|按亮灯|灯亮了|亮灯|开灯")
+_SCENE_LAMP_OFF_RE = re.compile(
+    r"关(?:一下)?灯|灯关了|把灯关|关掉灯|把灯按暗|灯暗(?:一点|些)?|灯灭了|熄灯")
+_SCENE_LAMP_ON_RE = re.compile(
+    r"开(?:一下)?灯|灯开了|把灯打开|把灯按亮|按亮灯|灯亮(?:一点|些)?|灯亮了|亮灯")
 _SCENE_HOLD_CUE_RE = re.compile(
-    r"手心|手里|手中|手上|怀里|怀中|抱着|抱紧|拿着|叼着|顶着|举着|举高|捏着|抓着|握着|捧着|攥着")
+    r"手心|手里|手中|手上|怀里|怀抱|怀中|口袋|兜里|抱着|抱紧|抱在|拿着|拿在|叼着|叼在|顶着|顶在|"
+    r"举着|举高|举起|举起来|捏着|抓着|抓在|握着|握在|捧着|攥着")
 _SCENE_HOLD_CLEAR_RE = re.compile(
     r"(?:放回|放上|放在|放到|放下|收起来|收好)")
 _SCENE_HOLD_OBJECTS = (
@@ -1788,57 +1801,60 @@ _SCENE_HOLD_OBJECTS = (
 # 对话里说的当前状态 → 家场景现有的姿态/地点（顺序：更具体的在前）
 _CHAT_SCENE_RULES = [
     ("knock", "水里", "推积木塔", None, False, 120,
-     re.compile(r"(?:推倒|顶倒|碰倒).{0,4}积木|积木塔.{0,4}(?:倒|塌)")),
+     re.compile(r"(?:推倒|顶倒|碰倒|弄倒).{0,6}(?:积木|塔)|积木塔.{0,4}(?:倒|塌)|积木.{0,3}(?:倒|塌)")),
     ("blocks", "水里", "搭积木", None, False, 240,
-     re.compile(r"(?:搭|叠|垒|摆|玩|搭高).{0,4}积木|积木")),
+     re.compile(r"(?:搭|叠|垒|摆|玩|搭高|堆).{0,4}(?:积木|高高)|积木|垒高高")),
     ("bubble", "水里", "吹泡泡", None, False, 240,
-     re.compile(r"吹.{0,3}泡泡|玩泡泡|追泡泡|看泡泡|吐泡泡")),
+     re.compile(r"(?:吹|玩|追|看|吐).{0,4}泡泡")),
     ("comfort", "篮子", "抱着鸭子", "小黄鸭", True, 180,
-     re.compile(r"(?:抱着?|抱紧|搂着).{0,4}(?:小黄鸭|小黄|鸭子)|(?:小黄鸭|小黄|鸭子).{0,3}抱")),
+     re.compile(r"(?:抱着?|抱紧|搂着).{0,4}(?:小黄鸭|小黄|鸭子)|(?:小黄鸭|小黄|鸭子).{0,6}(?:抱|怀里|怀中)")),
     ("hide", "篮子", "藏猫猫", None, False, 150,
-     re.compile(r"藏猫猫|躲猫猫|躲起来|藏起来|躲进篮子|藏进篮子|钻进篮子|缩进篮子")),
+     re.compile(r"藏猫猫|躲猫猫|捉迷藏|藏迷藏|躲起来|藏起来|躲进篮子|藏进篮子|钻进篮子|缩进篮子|钻篮子")),
     ("peek", "篮子", "探出头", None, False, 90,
-     re.compile(r"探出(?:半个)?(?:头|脑袋)|从篮子.{0,4}(?:探|看)")),
+     re.compile(r"探出(?:半个)?(?:小?脑袋|头)|探(?:个)?头|从篮子.{0,4}(?:探|看)")),
     ("draw", "水里", "画画", "蜡笔", True, 300,
-     re.compile(r"画(?:张|幅|个|一张)?画|画画儿|涂色|用蜡笔|拿蜡笔|画了(?:个|一张)?")),
-    ("chase", "水里", "追光斑", None, False, 120, re.compile(r"追光斑|追着光斑|光斑")),
+     re.compile(r"画(?:一?[张幅个回下])?画|画画儿?|画一?[张幅个回下]|画了(?:个|一[张幅个])?|涂色|涂鸦|用蜡笔|拿蜡笔")),
+    ("chase", "水里", "追光斑", None, False, 120, re.compile(r"追.{0,2}光|光斑")),
     ("dig", "水里", "翻缸底", None, False, 150,
      re.compile(r"翻缸底|缸底.{0,4}(?:翻|挖|找吃的)|找吃的")),
     ("find", "水里", "找东西", None, False, 150,
-     re.compile(r"找东西|找石头|找贝壳|找收藏|沿着缸边找")),
+     re.compile(r"找东西|找(?:小黄鸭|小黄|鸭子|石头|贝壳|收藏|玩具)|沿着缸边找")),
     ("collect", "水里", "捡石头", None, False, 150,
-     re.compile(r"捡(?:到|了)?(?:一块)?(?:亮亮的)?石头|捡收藏|捡小石头")),
+     re.compile(r"捡(?:到|了)?(?:一?块)?(?:亮亮的)?(?:石头|贝壳)|捡收藏|捡小石头")),
     ("window", "窗边", "看窗外", None, False, 180,
-     re.compile(r"看窗外|看外面|看(?:黑黑的)?(?:大海|海面|海)|看夜色|看夜景|看星星|看月亮|"
-                r"贴在窗边|趴(?:在|着)窗边|(?:^|[我去到在回])窗边")),
+     re.compile(r"看(?:窗外|外面|黑黑的(?:大海|海)|大海|海面|海|浪花|夜色|夜景|星星|月亮|风景|云|雨|日落|日出)|"
+                r"贴在窗边|趴(?:在|着)窗边|(?:^|[我去到在回])窗边|窗台")),
     ("listen", "门口", "听门外", None, False, 120,
-     re.compile(r"听门外|听外面的?声音|贴在门口听|在门口听")),
+     re.compile(r"听门外|听外面的?声音|贴在门口听|在门口听|听(?:门边|门口|动静)")),
     ("door", "门口", "等主人", None, False, 180,
-     re.compile(r"等主人|门口等|在门口|游到门口|到门口|门口看看|(?:去|到|回)门口")),
+     re.compile(r"等主人|等(?:着)?你(?:回来)?|门口等|在门口|游到门口|到门口|门口看看|"
+                r"(?:去|到|回)门口|守在门口|门口守着")),
     ("weeds", "水里", "蹭水草", None, False, 120,
-     re.compile(r"蹭水草|水草.{0,4}(?:蹭|钻)|钻水草")),
+     re.compile(r"蹭水草|水草.{0,4}(?:蹭|钻)|钻水草|水草里")),
     ("ball", "水里", "顶小球", None, False, 150,
-     re.compile(r"顶(?:着)?(?:蓝)?球|玩球|滚(?:蓝)?球|蓝球|球滚")),
+     re.compile(r"顶(?:着)?(?:蓝)?球|玩(?:蓝)?球|滚(?:蓝)?球|蓝球|球滚|推.{0,3}球|"
+                r"球.{0,4}(?:推|拍|踢|抛|扔|接|滚|顶)|拍球|踢球|抛球|扔球|接球")),
     ("sing", "水里", "哼歌", None, False, 180,
-     re.compile(r"哼歌|唱歌|哼着|唱(?:首|个)?歌")),
+     re.compile(r"哼.{0,3}(?:歌|曲|调子)|唱.{0,3}(?:歌|曲)|唱歌|哼着")),
     ("spin", "水里", "追尾巴", None, False, 120,
-     re.compile(r"追尾巴|转圈|转了个圈|打滚|笑得打滚")),
+     re.compile(r"追.{0,4}尾巴|转.{0,2}圈|打滚|笑得打滚")),
     ("float", "水里", "仰躺看灯", None, False, 180,
-     re.compile(r"仰躺|仰着|肚皮圆|看灯影|看头顶的?灯")),
+     re.compile(r"仰躺|仰着|肚皮圆|看灯影|看头顶的?灯|躺.{0,3}看灯|浮在水面|漂在水面")),
     ("basket", "篮子", "打盹", None, False, 300,
-     re.compile(r"在篮子里|待在篮子|篮子里(?:打盹|趴|缩)|打盹|(?:去|到|回)篮子")),
+     re.compile(r"在篮子里|待在篮子|窝在篮子|缩在篮子|篮子里(?:打盹|趴|缩)|打盹|(?:去|到|回|进)篮子")),
     ("bed", "被窝", "躺着", None, False, 180,
-     re.compile(r"在被窝|躺(?:在|进|上)?被窝|(?:去|回)被窝|钻进被子|缩进被子|床上了")),
+     re.compile(r"在被窝|躺(?:在|进|上)?被窝|(?:去|回|藏进|塞进|钻进)被窝|(?:钻进|缩进|塞进)被子|"
+                r"床上了|在床上|躺床上")),
     ("count", "水里", "看收藏", None, False, 150,
-     re.compile(r"数收藏|数石头|看(?:蓝|小|圆)?石头|看贝壳|看白贝壳|看收藏|"
-                r"摆石头|石头摆整齐|摆弄.{0,3}石头|收藏|玩石头|滚圆石|滚石头")),
+     re.compile(r"数.{0,2}(?:收藏|石头|贝壳)|看.{0,2}(?:收藏|石头|贝壳)|摆.{0,2}(?:石头|贝壳|收藏)|"
+                r"摆弄.{0,3}(?:石头|贝壳|收藏)|收藏|玩石头|滚(?:圆石|石头)|石头摆整齐|摆整齐.{0,2}(?:石头|贝壳)?")),
     ("bath", "浴盆", "拍水", None, False, 240,
-     re.compile(r"在浴盆|浴盆里|拍水|泡澡|(?:去|到|进)浴盆")),
+     re.compile(r"在浴盆|浴盆里|拍水|泡澡|(?:去|到|进|来|回)(?:浴盆|浴缸)|浴缸里|浴缸")),
     ("glass", "窗边", "看主人", None, False, 90,
-     re.compile(r"玻璃前|贴着?玻璃|看主人")),
+     re.compile(r"玻璃(?:前|边|上)|贴着?玻璃|趴.{0,2}玻璃|看主人")),
     ("swim", "水里", "游来游去", None, False, 120,
-     re.compile(r"游来游去|游泳|水里游|游着|慢慢游|"
-                r"^(?:我|小鲸|鲸鲸)?(?:在|去|到|回到)?水里(?:$|游|玩|待|泡|吐)")),
+     re.compile(r"游来游去|游泳|水里游|游着|慢慢游|游.{0,2}圈|"
+                r"^(?:我|小鲸|鲸鲸)?(?:在|去|到|回到|回)?水里(?:$|游|玩|待|泡|吐)")),
 ]
 
 
@@ -1852,6 +1868,8 @@ def _scene_clause_ok(c):
 
 def _scene_subject_other(c):
     """这句的主语是玩具/物件/别人（且不是在带她）时，不能当成她自己的状态。"""
+    if re.search(r"怀里|怀中|手心", c or "") and not re.match(r"^(?:主人|姐姐|他|她)", c or ""):
+        return False
     if re.match(r"^(?:小黄鸭|小黄|鸭子|蓝石?头?|白?贝壳|贝壳|石头|圆石|半片叶子|积木|蓝?球|蜡笔|架子|玩具|主人|姐姐)"
                 r"(?=说|坐|站|在|躺|放|拿|抱|把|给|睡|待|来|去|回|到|玩)", c or ""):
         if not re.search(r"(?:带你|抱你|陪你|给你|带小鲸|抱小鲸|把你|把小鲸)", c or ""):
@@ -1902,8 +1920,12 @@ def _scene_contact_doing(text):
         return ""
     if re.search(r"(?:要|想|求|来|给)抱|抱(?:抱)?我|想摸|要摸|求摸", c):
         return ""
+    if re.search(r"举高高", c):
+        return "举高高"
     if re.search(r"抱(?:着|住|紧|起|起来|抱)?", c):
         return "被抱抱"
+    if re.search(r"揉.{0,2}(?:肚子|头|脸)|捏.{0,2}脸", c):
+        return "被揉揉"
     if re.search(r"摸(?:摸)?|摸摸", c):
         return "被摸摸"
     if re.search(r"亲(?:亲|一下|一口)?", c):

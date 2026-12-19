@@ -240,5 +240,92 @@ class SameOriginTest(unittest.TestCase):
                                    Sec_Fetch_Site="same-origin"), 400)
 
 
+class SelfCheck1219Test(unittest.TestCase):
+    def test_awake_clean_out_removes_english_and_traditional(self):
+        import awake
+        got = awake._clean_out("主人～我手里的小黄 duck 在发光呢～")
+        self.assertEqual(got, "主人～我手里的小黄在发光呢～")
+        self.assertNotIn("duck", got)
+        got2 = awake._clean_out("大白飯嗎？yesterday 一起吃")
+        self.assertNotIn("yesterday", got2)
+        self.assertIn("大白饭", got2)
+        self.assertEqual(awake._clean_out("小黄”在手，等你回来～"), "小黄在手，等你回来～")
+        self.assertEqual(awake._clean_out("<span style='x'>你好</span> &lt;br&gt;"), "你好")
+        self.assertEqual(awake._clean_out("&lt;br&gt;"), "")
+        self.assertEqual(awake.parse_reply("最終輸出：主人回来啦～"), [("final", "主人回来啦～")])
+
+    def test_trim_sentences_keeps_quotes_balanced_and_ignores_wave(self):
+        import brain
+        got = brain.trim_sentences("是“咕噜～”“汪汪～”呀。第二句。第三句。", 2)
+        self.assertEqual(got, "是“咕噜～”“汪汪～”呀。第二句。")
+
+    def test_sleep_follows_owner_goodnight_unless_refused(self):
+        import brain
+        self.assertTrue(brain.reply_means_sleep("鲸～梦到大海了～", "主人", "（抱抱）晚安", 20))
+        self.assertFalse(brain.reply_means_sleep("不要睡！", "主人", "晚安", 80))
+        self.assertTrue(brain.reply_means_sleep("嗯～主人抱抱！", "主人", "睡会吧，晚安", 30))
+        self.assertTrue(brain.reply_means_sleep("嗯～", "主人", "你先乖乖睡，下次再陪你玩", 80))
+        self.assertEqual(brain.infer_op("小鲸，电脑要用一下啦。你先乖乖睡，下次再陪你玩。"), "message")
+
+    def test_leave_subjects(self):
+        import brain
+        self.assertEqual(brain.infer_op("那走，带你去洗澡。水暖暖的。"), "message")
+        self.assertEqual(brain.infer_op("主人出去有点事哦"), "leave")
+        self.assertEqual(brain.infer_op("我走了"), "leave")
+
+    def test_bath_chat_phrases_from_1219_night(self):
+        import brain, focus
+        self.assertEqual(brain.bath_chat_mode("来洗个澡吧", "主人"), "start")
+        self.assertEqual(brain.bath_chat_mode("来浴缸里洗澡吧，主人抱你进去", "主人"), "start")
+        self.assertEqual(brain.bath_chat_mode("主人不放满，放温温的水，好不好啊", "主人"), "")
+        self.assertEqual(brain.bath_chat_mode("小鲸老是不肯洗澡，好坏", "主人"), "")
+        self.assertIn("不是主人自己洗", focus.build("来洗个澡吧", "主人"))
+
+    def test_scene_trigger_variants_cover_natural_phrases(self):
+        import home_world as HW
+        cases = {
+            "bubble": ["玩一会泡泡", "吹了个泡泡"],
+            "blocks": ["垒高高", "玩积木吧"],
+            "hide": ["玩捉迷藏", "钻篮子"],
+            "peek": ["探出小脑袋"],
+            "draw": ["画一幅画", "涂鸦"],
+            "window": ["看浪花", "趴在窗台"],
+            "door": ["站在门口等", "在门口等你回来"],
+            "ball": ["把球推来推去", "拍球"],
+            "sing": ["哼小曲", "唱首歌"],
+            "spin": ["追着自己的尾巴", "转圈圈"],
+            "float": ["躺着看灯", "浮在水面"],
+            "basket": ["进篮子趴着", "回篮子"],
+            "count": ["摆贝壳", "数一数收藏"],
+            "bath": ["去浴缸", "回浴盆"],
+            "glass": ["趴在玻璃上"],
+            "swim": ["游一圈", "回水里"],
+            "bed": ["藏进被窝", "在床上"],
+            "comfort": ["小黄鸭抱怀里"],
+        }
+        for want, items in cases.items():
+            for t in items:
+                self.assertEqual((HW._scene_fact_from(t) or {}).get("key"), want, t)
+        self.assertIsNone(HW._scene_fact_from("小黄鸭在篮子里"))
+        self.assertIsNone(HW._scene_fact_from("主人坐在门口"))
+        self.assertTrue(HW._SCENE_LAMP_OFF_RE.search("关一下灯"))
+        self.assertTrue(HW._SCENE_LAMP_ON_RE.search("开一下灯"))
+        self.assertEqual(HW._scene_contact_doing("举高高"), "举高高")
+        self.assertEqual(HW._scene_contact_doing("揉揉肚子"), "被揉揉")
+        self.assertEqual(HW._scene_hold_from("把半片叶子举起来"), ("半片叶子", False))
+        self.assertEqual(HW._scene_hold_from("蓝石头在口袋里"), ("蓝石头", False))
+
+    def test_day_summary_prefers_distinct_kinds(self):
+        import memory_events as ME
+        rows = []
+        for i in range(4):
+            rows.append({"day": "2026-12-19", "kind": "draw", "who": "小鲸",
+                         "text": "画了一张画%d" % i, "at": 100 + i, "salience": 55})
+        rows.append({"day": "2026-12-19", "kind": "feed", "who": "主人",
+                     "text": "喂饭", "at": 200, "salience": 45})
+        text = ME.day_summary("2026-12-19", rows=rows)
+        self.assertIn("主人喂你吃了大白饭", text)
+
+
 if __name__ == "__main__":
     unittest.main()
