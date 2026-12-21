@@ -242,7 +242,7 @@ class SameOriginTest(unittest.TestCase):
 
 class SelfCheck1219Test(unittest.TestCase):
     def test_awake_clean_out_removes_english_and_traditional(self):
-        import awake
+        import awake, brain
         got = awake._clean_out("主人～我手里的小黄 duck 在发光呢～")
         self.assertEqual(got, "主人～我手里的小黄在发光呢～")
         self.assertNotIn("duck", got)
@@ -253,6 +253,19 @@ class SelfCheck1219Test(unittest.TestCase):
         self.assertEqual(awake._clean_out("<span style='x'>你好</span> &lt;br&gt;"), "你好")
         self.assertEqual(awake._clean_out("&lt;br&gt;"), "")
         self.assertEqual(awake.parse_reply("最終輸出：主人回来啦～"), [("final", "主人回来啦～")])
+        self.assertEqual(awake.parse_reply("（翻记忆）想问：主人说过最暖的话是什么？"), [("recall", "主人说过最暖的话是什么？")])
+        self.assertEqual(awake.parse_reply("想对 owner 说：主人陪小黄玩嘛～"), [("say", "主人陪小黄玩嘛～")])
+        self.assertEqual(awake.parse_reply("翻记忆：上次躲猫 cat 是谁？"), [("recall", "上次躲猫是谁？")])
+        self.assertTrue(awake._bad_meta_final("想对主人说>已写入，准备结束这段醒时。"))
+        self.assertEqual(awake._clean_note("想对主人说>已写入，准备结束这段醒时。"), "")
+        self.assertEqual(awake._clean_out("想做选项：藏猫猫｜游来游去｜不動", 120), "想做选项：藏猫猫｜游来游去｜不动")
+        t0 = 1797767228.4709964
+        self.assertTrue(awake.should_pause_for_human(t0 + 113, t0))
+        self.assertTrue(awake.should_pause_for_human(t0 + 284, t0))
+        self.assertFalse(awake.should_pause_for_human(t0 + 442, t0))
+        self.assertTrue(brain.keeps_asleep_on_message("主人", "晚安，乖乖睡"))
+        self.assertFalse(brain.keeps_asleep_on_message("主人", "醒醒，起床啦"))
+        self.assertFalse(brain.keeps_asleep_on_message("陌生人", "晚安"))
 
     def test_trim_sentences_keeps_quotes_balanced_and_ignores_wave(self):
         import brain
@@ -314,6 +327,56 @@ class SelfCheck1219Test(unittest.TestCase):
         self.assertEqual(HW._scene_contact_doing("揉揉肚子"), "被揉揉")
         self.assertEqual(HW._scene_hold_from("把半片叶子举起来"), ("半片叶子", False))
         self.assertEqual(HW._scene_hold_from("蓝石头在口袋里"), ("蓝石头", False))
+
+    def test_recent_master_lines_do_not_claim_master_left(self):
+        import home_lines as HL
+        all_lines = [ln for pools in HL.POOLS.values() for _cond, lines in pools for ln in lines]
+        self.assertFalse([ln for ln in all_lines if "刚走" in ln])
+        self.assertTrue(any(cond == ("recent",) for cond, _ in HL.POOLS["peek"]))
+
+    def test_story_and_owned_object_lines_do_not_change_scene(self):
+        import home_world as HW
+        story = ("从前有一颗蓝石头，在海边等潮水。潮水来了，把它带回海里。它遇见一条小鲸鱼，"
+                 "小鲸鱼把它放进自己的篮子里。从那以后，蓝石头就一直在窗边发亮。")
+        self.assertTrue(HW._scene_story_text(story))
+        self.assertIsNone(HW._scene_fact_from(story))
+        self.assertIsNone(HW._scene_fact_from("蓝石头就一直在窗边发亮"))
+        self.assertIsNone(HW._scene_fact_from("小黄鸭也在水里游"))
+        self.assertEqual((HW._scene_fact_from("我在窗边看海") or {}).get("key"), "window")
+
+    def test_retrieve_general_excludes_photos_and_before_and_feed_counts_home_feed(self):
+        import memory_events as ME, narrative as N, life_tick as LT
+        now = 1797754506.0
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        rows = [
+            {"id": "e-p1", "kind": "photo", "who": "主人", "op": "photo",
+             "text": "这张照片里是一个被雪覆盖的木屋", "at": now - 86400, "day": day, "salience": 90},
+            {"id": "e-p2", "kind": "photo", "who": "主人", "op": "photo",
+             "text": "（照片有点模糊，没看清楚）", "at": now - 3600, "day": day, "salience": 60},
+            {"id": "before-street", "kind": "before", "who": "小鲸", "op": "before",
+             "text": "住在街上的纸盒里，没人要，饿得哭。", "at": 0, "day": ""},
+            {"id": "e-feed", "kind": "feed", "who": "主人", "op": "feed",
+             "text": "喂你吃了大白饭", "at": now - 1800, "day": day},
+        ]
+        with mock.patch.object(ME, "_events", return_value=rows), mock.patch.object(ME, "_qvec", return_value=[]):
+            out, _cov, _meta = ME.retrieve("（抱抱）", speaker="主人", now=now)
+            joined = "\n".join(out)
+            self.assertFalse(any("照片" in x for x in out))
+            self.assertNotIn("纸盒", joined)
+            old, _c2, _m2 = ME.retrieve("以前你住在哪呀", speaker="主人", now=now)
+            self.assertTrue(any("纸盒" in x for x in old))
+        events = [
+            {"op": "feed", "who": "他", "channel": "小鱼-本地聊天", "verbatim": "来吃饭吧", "at": now - 100},
+            {"op": "home_feed", "who": "他", "channel": "home", "verbatim": "主人喂小饼干", "at": now - 50},
+        ]
+        turns = [{"who": "主人", "user": "来吃饭吧", "assistant": "吃", "at": now - 100}]
+        with mock.patch.object(N, "_self_for", return_value=[]):
+            txt = N._summary(day, turns, events, {})
+        self.assertIn("喂了我2次饭", txt)
+        with mock.patch.object(LT, "today_self", return_value=[]),                 mock.patch.object(LT, "todays_turns", return_value=[]):
+            mat, feeds, _owner = LT.diary_material(now, [dict(events[0]), dict(events[1])])
+        self.assertEqual(len(feeds), 2)
+        self.assertIn("被喂饭】2 次", mat)
 
     def test_day_summary_prefers_distinct_kinds(self):
         import memory_events as ME

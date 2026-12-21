@@ -902,6 +902,19 @@ def sleep_talk(text):
 OWNER_SLEEP_RE = re.compile(r"去睡|快睡|睡觉吧|睡吧|该睡了|晚安|乖乖?睡|先睡|快睡觉|睡一觉")
 
 
+_SOOTHE_RE = re.compile(r"抱抱|抱一下|晚安|盖好|做个好梦|明天再(?:讲|说|玩|聊)|好好休息|睡吧|乖乖?睡|快睡|去睡|先睡|快睡觉|睡一觉|该睡了|睡觉吧")
+
+
+def keeps_asleep_on_message(speaker, content):
+    """她已睡着时，主人的哄睡、晚安、抱抱不把她叫醒。"""
+    if speaker != "主人":
+        return False
+    text = content or ""
+    if re.search(r"醒醒|起床|起来|醒一醒|别睡|醒了吗", text):
+        return False
+    return bool(_SOOTHE_RE.search(text))
+
+
 def owner_says_sleep(speaker, content):
     """主人是不是在让她去睡（不是问她想不想睡）。"""
     return speaker == "主人" and bool(OWNER_SLEEP_RE.search(content or ""))
@@ -944,8 +957,8 @@ def do_turn(user_text, sight="", channel="", play=None):
     now = time.time()
     SL.tick(now)
     speaker, content = split_speaker(user_text)
-    if SL.is_asleep(now) and speaker == "主人":
-        # 睡着时只有主人能叫醒
+    if SL.is_asleep(now) and speaker == "主人" and not keeps_asleep_on_message(speaker, content):
+        # 睡着时只有主人能叫醒；哄睡/抱抱/晚安不叫醒
         SL.wake(now, "message", channel or "chat")
     try:
         EM.sync_home(now)

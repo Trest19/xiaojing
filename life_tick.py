@@ -416,7 +416,7 @@ def _quote(s, n=26):
 def diary_material(now, rows):
     owner = [r for r in rows if (r.get("who") or "他") == "他" and r.get("op") == "message"
              and (r.get("verbatim") or "").strip()]
-    feeds = [r for r in rows if r.get("op") == "feed"
+    feeds = [r for r in rows if r.get("op") in ("feed", "home_feed")
              and (r.get("who") or "他") == "他"]
     pets = [r for r in rows if r.get("op") in ("pet", "repair", "return")
             and (r.get("who") or "他") == "他"]
@@ -714,7 +714,7 @@ def decide_reason(st, now, sat, lonely, moodv=62, wants=None):
     def cool(reason, hours):
         return now - float(rat.get(reason) or 0) >= hours * 3600
 
-    if 7 * 60 + 10 <= mins < 9 * 60 and not flags.get("morning"):
+    if 7 * 60 + 10 <= mins < 10 * 60 and not flags.get("morning"):
         return "morning"
     meal = S.meal_name(now)
     if meal and sat < 45 and not flags.get("meal_" + meal):
@@ -860,7 +860,7 @@ def tick_once(dry=False, force_send=False):
         last_try = float(st.get("last_try_at") or 0)
         lt_now = time.localtime(now)
         mins_now = lt_now.tm_hour * 60 + lt_now.tm_min
-        morning_due = (7 * 60 + 10 <= mins_now < 9 * 60
+        morning_due = (7 * 60 + 10 <= mins_now < 10 * 60
                        and not ((st.get("flags") or {}).get("morning")))
         # 早安每天一次，不被其他主动消息/醒着时段的条数顶掉
         can = (now - last_self >= MIN_GAP and now - last_user >= USER_COOLDOWN

@@ -950,6 +950,9 @@ TRAD2SIMP[ord("葉")] = "叶"
 TRAD2SIMP[ord("沒")] = "没"
 TRAD2SIMP[ord("緊")] = "紧"
 TRAD2SIMP[ord("終")] = "终"
+TRAD2SIMP[ord("動")] = "动"
+TRAD2SIMP[ord("選")] = "选"
+TRAD2SIMP[ord("項")] = "项"
 
 
 def sanitize_her_line(line):
@@ -1871,10 +1874,18 @@ def _scene_subject_other(c):
     if re.search(r"怀里|怀中|手心", c or "") and not re.match(r"^(?:主人|姐姐|他|她)", c or ""):
         return False
     if re.match(r"^(?:小黄鸭|小黄|鸭子|蓝石?头?|白?贝壳|贝壳|石头|圆石|半片叶子|积木|蓝?球|蜡笔|架子|玩具|主人|姐姐)"
-                r"(?=说|坐|站|在|躺|放|拿|抱|把|给|睡|待|来|去|回|到|玩)", c or ""):
+                r"(?=(?:就|一直|也|还|又|正|已经|自己|都|总|常常)*(?:说|坐|站|在|躺|放|拿|抱|把|给|睡|待|来|去|回|到|玩))", c or ""):
         if not re.search(r"(?:带你|抱你|陪你|给你|带小鲸|抱小鲸|把你|把小鲸)", c or ""):
             return True
     return False
+
+
+_SCENE_STORY_RE = re.compile(r"从前|很久(?:很久)?以前|讲故事|讲个故事|故事里|童话|传说|从那以后")
+
+
+def _scene_story_text(text):
+    """睡前故事/童话里的画面不是此刻家里的实事。"""
+    return bool(_SCENE_STORY_RE.search(str(text or "")))
 
 
 def _scene_fact_from(text):
@@ -1958,7 +1969,7 @@ def sync_chat_scene(now=None, speaker="主人", user="", reply="", action_text="
         reply = str(reply or "")
         action_text = str(action_text or "")
         applied = []
-        incoming = user if speaker == "主人" else ""
+        incoming = user if (speaker == "主人" and not _scene_story_text(user)) else ""
         # 1) 灯的开关
         for src in ((incoming, "主人"), (reply, "reply")):
             for c in _scene_clauses(src[0]):

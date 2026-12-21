@@ -7,7 +7,7 @@
 - 期间她自己决定：写草稿 / 翻记忆 / 想在家里做点什么 / 想对主人说句话 / 收尾。
 - 全部新增，不改她现有任何代码和状态：运行目录 home/awake/，删掉本文件与这个目录即完全回退。
 - 模型调用走 18080 本地 4B，priority=2（后台档）：主人聊天（0）照旧优先；
-  主人正在说话的 100 秒内不调用模型，让给她和主人。
+  主人正在说话的 300 秒内不调用模型，让给她和主人。
 - 开关：命令行 python awake.py --minutes 5 [--dry] [--no-send]；禁用：在 home/awake/ 放一个 disabled 文件。
 - 全天模式（--day）：常驻；醒着的时候每隔 12～20 分钟让她醒一小段（2.5 分钟、最多 4 步），
   她睡着就停、醒了接着来；每小时/每天有输出量预算（budget.json），超了就歇着。
@@ -55,7 +55,13 @@ MAX_STEPS = 60
 MAX_SAY = 4
 DRAFT_MAX_LINES = 10
 DRAFT_MAX_CHARS = 420
-PAUSE_IF_HUMAN_SEC = 100
+PAUSE_IF_HUMAN_SEC = 300
+
+
+def should_pause_for_human(now, last_human, pause=None):
+    """主人刚说过话的一段时间里不主动起新的一段。"""
+    gap = float(now or 0) - float(last_human or 0)
+    return 0 <= gap < (PAUSE_IF_HUMAN_SEC if pause is None else pause)
 MODEL_RETRY_WAIT = 2.0
 
 # 档位：0 关掉 → … → 7 一直醒。每档的“间隔 / 每次多久 / 最多几步 / 输出量预算”。
@@ -123,7 +129,8 @@ AWAKE_RULES = (
 ) % "｜".join("%s%s" % (k, n) for k, n in DO_OPTIONS)
 
 _MARK_RE = re.compile(
-    r"^[\s\-\*•·>「」『』«»“”\"']*(最终输出|最終輸出|翻记忆|查记忆|想做|去做|[想]?对[^\s:：]{1,3}说)[\s\*」』»”\"']*[:：]\s*(.*)$"
+    r"^[\s\-\*•·>「」『』«»“”\"']*(最终输出|最終輸出|翻记忆|查记忆|想问(?:问)?|想做|去做|"
+    r"[想]?对\s*[^\s:：]{1,8}\s*说)[\s\*」』»”\"']*[:：]\s*(.*)$"
 )
 
 
@@ -131,7 +138,7 @@ def _mark_kind(tag):
     """标记词 → 动作；「想对主人说」小模型常写成 主机/主任，凡是「对…说」都当对主人说。"""
     if tag in ("最终输出", "最終輸出"):
         return "final"
-    if tag in ("翻记忆", "查记忆"):
+    if tag in ("翻记忆", "查记忆") or tag.startswith("想问"):
         return "recall"
     if tag in ("想做", "去做"):
         return "do"
@@ -209,6 +216,7 @@ def _clean_out(text, limit=80):
     s = str(text or "").strip()
     s = re.sub(r"<[^>]{0,200}>", "", s)
     s = re.sub(r"&(?:lt|gt|amp|nbsp|quot|#\d+);", "", s)
+    s = re.sub(r"[<>《》]", "", s)
     s = re.sub(r"[“”\"「」『』]", "", s)
     try:
         s = brain.polish(s)
@@ -222,7 +230,17 @@ def _clean_out(text, limit=80):
 
 def _clean_note(text):
     s = _BULLET_RE.sub("", str(text or "")).strip()
-    return _clean_out(s, 120)
+    s = _clean_out(s, 120)
+    if _bad_meta_final(s):
+        return ""
+    return s
+
+
+_META_FINAL_RE = re.compile(r"已写入|准备结束|这段醒时|最终输出|想对.{1,8}说\s*[>：:]")
+
+
+def _bad_meta_final(text):
+    return bool(_META_FINAL_RE.search(text or ""))
 
 
 
@@ -233,10 +251,17 @@ def parse_reply(raw):
         s = line.strip()
         if not s:
             continue
+        # 小模型会写“（翻记忆）想问：…”：先把括号标记归成标记行
+        s = re.sub(r"^[（(]\s*(翻记忆|查记忆)\s*[）)]\s*(想问(?:问)?\s*[:：])?", r"\1：", s)
+        s = re.sub(r"^[（(]\s*(最终输出|最終輸出|想做|去做)\s*[）)]\s*", r"\1：", s)
         m = _MARK_RE.match(s)
         if m:
             kind = _mark_kind(m.group(1))
             val = m.group(2).strip().strip("“”\"「」『』«»<>《》")
+            if kind == "recall":
+                val = _clean_out(val, 120)
+                if not val:
+                    continue  # 空查询不搜也不留纸面
             if kind == "final" and not val:
                 continue  # 空着的「最终输出：」不算收尾
             items.append((kind, val))
@@ -359,6 +384,8 @@ def _send_her_say(text, sess, dry, no_send, now=None):
     text = _clean_out(text, 80)
     if not text:
         return {"ok": False, "why": "empty"}
+    if _bad_meta_final(text):
+        return {"ok": False, "why": "meta", "text": text}
     try:
         if brain.check_reply(text, "", "主人"):
             return {"ok": False, "why": "gate", "text": text}
@@ -682,7 +709,7 @@ def run_session(minutes=None, dry=False, no_send=False, clock=None, sleeper=None
             if ctx.get("asleep"):
                 end_reason = "asleep"
                 break
-            if now - float(ctx.get("last_human") or 0) < PAUSE_IF_HUMAN_SEC:
+            if should_pause_for_human(now, ctx.get("last_human")):
                 if not paused:
                     paused = True
                     sess["steps"].append({"kind": "pause", "at": now})
@@ -752,13 +779,16 @@ def run_session(minutes=None, dry=False, no_send=False, clock=None, sleeper=None
                         bad_final = (not val) or bool(brain.check_reply(val, "", "主人"))
                     except Exception:
                         bad_final = not val
+                    if _bad_meta_final(val):
+                        bad_final = True
                     if bad_final:
                         val = ""
                         for dline in reversed(sess.get("draft") or []):
                             dv = _clean_out(dline, 160)
-                            if dv:
-                                val = dv
-                                break
+                            if not dv or _bad_meta_final(dv):
+                                continue
+                            val = dv
+                            break
                         val = val or "主人～"
                     sess["final_output"] = val
                     actions["最终输出"] = val
@@ -891,7 +921,7 @@ def run_day(clock=None, sleeper=None, quiet=False, max_loops=None):
                                 new_state = "budget:" + blk
                                 next_due = now + 300
                                 wait = DAY_IDLE_TICK
-                            elif now - float(ctx.get("last_human") or 0) < PAUSE_IF_HUMAN_SEC:
+                            elif should_pause_for_human(now, ctx.get("last_human")):
                                 wait = 10  # 主人在跟她说话：等一会儿，这段不算错过
                             else:
                                 sess = run_session(minutes=cfg["minutes"], quiet=True,

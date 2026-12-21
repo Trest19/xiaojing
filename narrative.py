@@ -112,8 +112,9 @@ def _owner_turns(rows):
 
 
 def _ev(events, op):
+    ops = (op,) if isinstance(op, str) else tuple(op)
     return [e for e in events
-            if e.get("op") == op and (e.get("who") in (None, "", "他", "主人"))
+            if e.get("op") in ops and (e.get("who") in (None, "", "他", "主人"))
             and (e.get("verbatim") or "").strip()]
 
 
@@ -137,7 +138,7 @@ def _summary(day, turns, events, diary):
     visits = _visits(home_master)
     home_mine = [e for e in home if e.get("who") not in ("他", "主人")
                  and e.get("op") in HOME_LIFE_OPS and (e.get("verbatim") or "").strip()]
-    feeds = _ev(events, "feed")
+    feeds = _ev(events, ("feed", "home_feed"))
     pets = [e for e in events
             if e.get("op") in ("pet", "repair") and e.get("who") in (None, "", "他", "主人")]
     plays = _ev(events, "play")

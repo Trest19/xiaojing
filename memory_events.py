@@ -637,7 +637,9 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
     """返回 (items, coverage, reason)。coverage: ok / never / not_now / unknown。"""
     now = time.time() if now is None else now
     u = str(q or "")
-    rows = [r for r in _events() if r.get("kind") not in ("day", "diary")]
+    all_rows = [r for r in _events() if r.get("kind") not in ("day", "diary")]
+    # before 身世条目只给身世问题用，不混进日常检索
+    rows = [r for r in all_rows if r.get("kind") != "before"]
     days = [r for r in _events() if r.get("kind") == "day"]
     want_photo = any(k in u for k in PHOTO_Q)
     want_out = any(k in u for k in OUT_Q)
@@ -666,7 +668,7 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
             return out, "ok", {"route": "draw", "n": len(out)}
         return ["你记得：你还没在家里画过画呢。"], "never", {"route": "draw", "n": 0}
     if any(k in u for k in HISTORY_Q) and not any(k in u for k in PHOTO_Q):
-        book = [r for r in rows if r.get("kind") == "before"]
+        book = [r for r in all_rows if r.get("kind") == "before"]
         qb = _bigrams(u)
         book.sort(key=lambda r: -len(qb & _bigrams(str(r.get("text") or ""))))
         if book:
@@ -805,8 +807,11 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
     scored = []
     for r in rows:
         kind = r.get("kind")
-        if hint and kind != hint:
-            continue
+        if hint:
+            if kind != hint:
+                continue
+        elif kind == "photo":
+            continue  # 旧照片/“照片有点模糊”占位只给照片问题用，别混进日常聊天检索
         days_ago = max(0.0, (now - _f(r.get("at"))) / 86400.0)
         lex = len(q & _bigrams(str(r.get("text") or ""))) / max(4.0, len(q) or 1)
         cos = 0.0
