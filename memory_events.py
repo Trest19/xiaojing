@@ -43,7 +43,7 @@ FADE_MIN = 25
 PARTNERS = ("陌生人",)
 _SPEAK_RE = re.compile(r"^\s*(?:【手机】\s*)?[\[【]\s*(主人|陌生人)\s*[\]】]\s*")
 
-PHOTO_Q = ("照片", "图片", "给我看", "发过", "看过")
+PHOTO_Q = ("照片", "图片", "相片")
 OUT_Q = ("出去", "带我", "外面")
 SHARED_Q = ("一起", "做过", "干过", "玩过", "记得", "陪过我")
 TEMP_Q = ("今天", "昨天", "前天", "昨晚", "上次", "之前", "最近", "前几天", "那天")
@@ -641,7 +641,8 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
     # before 身世条目只给身世问题用，不混进日常检索
     rows = [r for r in all_rows if r.get("kind") != "before"]
     days = [r for r in _events() if r.get("kind") == "day"]
-    want_photo = any(k in u for k in PHOTO_Q)
+    want_photo = any(k in u for k in PHOTO_Q) or (
+        any(k in u for k in ("给我看", "发过", "看过")) and "画" not in u)
     want_out = any(k in u for k in OUT_Q)
     if want_out and re.search(
             r"(?:主人|他).{0,6}(?:要|想|得|去|准备)?(?:出去|出门|离开|上班)|"
@@ -655,8 +656,8 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
     lines = []
     if want_out:
         lines.append("你记得：你一直住在家里，没有跟主人出去过；外面的事都是主人拍成照片给你看的。")
-    DRAW_Q = ("画过", "画的", "你画", "画了什么", "画了啥", "画画", "涂鸦")
-    if any(k in u for k in DRAW_Q) and not any(k in u for k in PHOTO_Q):
+    DRAW_Q = ("画过", "画的", "我的画", "这幅画", "那幅画", "你画", "画了什么", "画了啥", "画画", "涂鸦", "画呢")
+    if any(k in u for k in DRAW_Q) and not want_photo:
         dr = [r for r in rows if r.get("kind") == "draw"]
         dr.sort(key=lambda r: -_f(r.get("at")))
         if dr:
@@ -667,7 +668,7 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
                 note_hit(r.get("id"), now)
             return out, "ok", {"route": "draw", "n": len(out)}
         return ["你记得：你还没在家里画过画呢。"], "never", {"route": "draw", "n": 0}
-    if any(k in u for k in HISTORY_Q) and not any(k in u for k in PHOTO_Q):
+    if any(k in u for k in HISTORY_Q) and not want_photo:
         book = [r for r in all_rows if r.get("kind") == "before"]
         qb = _bigrams(u)
         book.sort(key=lambda r: -len(qb & _bigrams(str(r.get("text") or ""))))

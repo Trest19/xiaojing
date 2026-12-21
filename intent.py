@@ -561,6 +561,11 @@ def _clean_say(text):
     s = re.sub(r"(?i)white", "白", s)
     s = re.sub(r"[A-Za-z]+", "", s)
     s = re.sub(r"\s+", " ", s).strip().strip("“”\"").rstrip("。")
+    try:
+        s = s.translate(brain.T2S)
+    except Exception:
+        pass
+    s = re.sub(r"\.{2,}|…+", "……", s)
     s = s.replace("大饭", "大白饭")
     return s[:60] if s else ""
 

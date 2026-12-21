@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """小鱼的生活节拍器：唯一写 ping/life.json；按真实时间决定她醒着/困了/想主人，
-以及在合适的窗口给主人发一条短消息（每天上限 4 条，间隔≥90 分钟）。
+以及在合适的窗口给主人发一条短消息（不设每天条数上限，只按最小间隔避频，不连着发）。
 困到 92 且主人安静 30 分钟时她自己睡；24 小时内说过 2 条“饿/饭”后，后续主动消息不再提饿、饭、吃。
 
 可以单独跑：pythonw life_tick.py；--once 只跑一轮打印，--dry 不发消息。
@@ -46,8 +46,7 @@ except Exception:
     V = None
 
 LOOP_SEC = 300
-SELF_CAP = 4
-MIN_GAP = 90 * 60
+MIN_GAP = 30 * 60
 USER_COOLDOWN = 30 * 60
 SELF_SLEEP_AT = 92
 SELF_SLEEP_QUIET = 30 * 60
@@ -152,11 +151,17 @@ def clean(s):
         "東": "东", "張": "张", "親": "亲",
         "،": "，", "؛": "；",
     }))
+    if HW is not None:
+        try:
+            s = s.translate(HW.TRAD2SIMP)
+        except Exception:
+            pass
+    s = re.sub(r"\.{2,}|…+", "……", s)
     s = re.sub(r"\s+", "", s)
-    s = s.strip("～~。！？!? ")
+    s = s.strip("～~ ")
     if not s:
         return ""
-    if s[-1] not in "。！？～…":
+    if s[-1] not in "。！？…～":
         s += "。"
     return s
 
@@ -480,8 +485,8 @@ def bad_diary(t):
 
 
 def diary_ok(t):
-    # 4B 宝宝口气常写 50~100 字；只要不是碎片，就当她自己的日记收下。
-    return not bad_diary(t) and 40 <= len(t) <= 600
+    # 不设字数上限；只要不是碎片/空话，就当她自己的日记收下。
+    return not bad_diary(t) and len(t) >= 40
 
 
 def fallback_diary(now, rows, feeds, owner, turns, homes=None):
@@ -549,7 +554,7 @@ def write_diary(now):
     text, src = "", "model"
     for _ in range(3):
         try:
-            text = clean_diary(call_model(DIARY_SYSTEM, material + "\n只写日记正文。", max_tokens=480, label="life:diary"))
+            text = clean_diary(call_model(DIARY_SYSTEM, material + "\n只写日记正文。", max_tokens=1500, label="life:diary"))
         except Exception as e:
             log("diary gen fail: %s" % e)
             text = ""
@@ -730,31 +735,82 @@ def decide_reason(st, now, sat, lonely, moodv=62, wants=None):
     return ""
 
 
+def _pending_items(raw, now):
+    items = []
+    if isinstance(raw, dict):
+        if isinstance(raw.get("items"), list):
+            items = [x for x in raw["items"]
+                     if isinstance(x, dict) and str(x.get("text") or "").strip()]
+        elif str(raw.get("text") or "").strip():
+            items = [{"text": str(raw["text"]).strip(), "at": float(raw.get("at") or now)}]
+    return items
+
+
+def _save_pending(items, now):
+    if not SAY_PENDING:
+        return
+    if items:
+        if HW is not None and hasattr(HW, "write_json"):
+            HW.write_json(SAY_PENDING, {"text": items[0]["text"], "at": items[0].get("at", now),
+                                         "items": items})
+    else:
+        try:
+            os.remove(SAY_PENDING)
+        except OSError:
+            pass
+
+
+def queue_say(text, now=None):
+    """她自己想说但暂时不能发的话先排队，等间隔到了再发，不丢。"""
+    now = time.time() if now is None else now
+    if HW is not None and hasattr(HW, "queue_say"):
+        return HW.queue_say(text, now)
+    text = str(text or "").strip()[:80]
+    if not text or not SAY_PENDING:
+        return False
+    items = _pending_items(read_json(SAY_PENDING, None), now)
+    items.append({"text": text, "at": now})
+    _save_pending(items[-20:], now)
+    return True
+
+
 def _send_her_own_say(st, now, dry=False):
-    """她自己想说的话：不套理由表、不看条数闸，只把跟最近说过重复的话滤掉。"""
+    """她自己想说的话：不套理由表、不设每天条数上限；按最小间隔避频，间隔没到先留着。"""
     if not SAY_PENDING:
         return ""
-    sp = read_json(SAY_PENDING, None)
-    if not (isinstance(sp, dict) and str(sp.get("text") or "").strip()):
+    items = _pending_items(read_json(SAY_PENDING, None), now)
+    if not items:
         return ""
-    text = str(sp["text"]).strip()[:80]
+    last_at = 0.0
     try:
-        os.remove(SAY_PENDING)
-    except OSError:
-        pass
-    if too_similar(text, last_self_texts(3)):
-        log("say skip (similar): %s" % text)
+        rows = self_rows()
+        if rows:
+            last_at = float(rows[-1].get("at") or 0)
+    except Exception:
+        last_at = 0.0
+    if not last_at:
+        last_at = float(st.get("last_self_at") or 0)
+    if last_at and now - last_at < MIN_GAP:
+        return "wait(her-own): %s" % str(items[0].get("text") or "")[:40]
+    while items and too_similar(str(items[0].get("text") or ""), last_self_texts(3)):
+        log("say skip (similar): %s" % items[0].get("text"))
+        items.pop(0)
+    if not items:
+        if not dry:
+            _save_pending([], now)
         return ""
+    text = str(items[0].get("text") or "").strip()[:80]
     if dry:
         return "would-send(her-own): %s" % text
     try:
         record_self(text)
+        items.pop(0)
+        _save_pending(items, now)
         st["last_self_at"] = now
         return "sent(her-own): %s" % text
     except Exception as e:
         log("say send fail: %s" % e)
         return ""
-
 
 def tick_once(dry=False, force_send=False):
     now = time.time()
@@ -862,9 +918,8 @@ def tick_once(dry=False, force_send=False):
         mins_now = lt_now.tm_hour * 60 + lt_now.tm_min
         morning_due = (7 * 60 + 10 <= mins_now < 10 * 60
                        and not ((st.get("flags") or {}).get("morning")))
-        # 早安每天一次，不被其他主动消息/醒着时段的条数顶掉
+        # 早安每天一次；主动消息不设每天条数上限，只按最小间隔/主人冷却避频
         can = (now - last_self >= MIN_GAP and now - last_user >= USER_COOLDOWN
-               and (int(st.get("self_count") or 0) < SELF_CAP or morning_due)
                and now - last_try >= 600)
         if (force_send or can) and model_up():
             reason = decide_reason(st, now, sat, lonely, moodv, want_texts) if not force_send else "small"
@@ -929,7 +984,7 @@ def main():
         print(material)
         print("——")
         try:
-            print(clean_diary(call_model(DIARY_SYSTEM, material + "\n只写日记正文。", max_tokens=480, label="life:diary")))
+            print(clean_diary(call_model(DIARY_SYSTEM, material + "\n只写日记正文。", max_tokens=1500, label="life:diary")))
         except Exception as e:
             print("gen fail:", e)
         return 0

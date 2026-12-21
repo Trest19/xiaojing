@@ -953,6 +953,13 @@ TRAD2SIMP[ord("終")] = "终"
 TRAD2SIMP[ord("動")] = "动"
 TRAD2SIMP[ord("選")] = "选"
 TRAD2SIMP[ord("項")] = "项"
+TRAD2SIMP[ord("輸")] = "输"
+TRAD2SIMP[ord("塗")] = "涂"
+TRAD2SIMP[ord("曬")] = "晒"
+TRAD2SIMP[ord("陽")] = "阳"
+TRAD2SIMP[0x060c] = "，"
+TRAD2SIMP[0x061b] = "；"
+TRAD2SIMP[0x061f] = "？"
 
 
 def sanitize_her_line(line):
@@ -1468,6 +1475,27 @@ def _similar_say(a, b):
     return bool(x and y) and len(x & y) / len(x | y) >= 0.5
 
 
+def queue_say(text, now=None):
+    """她想说但暂时不能马上发的话：排队等间隔到了再发，不丢。"""
+    now = time.time() if now is None else now
+    text = str(text or "").strip()[:80]
+    if not text:
+        return False
+    old = read_json(SAY_PENDING, None)
+    items = []
+    if isinstance(old, dict):
+        if isinstance(old.get("items"), list):
+            items = [x for x in old["items"]
+                     if isinstance(x, dict) and str(x.get("text") or "").strip()]
+        elif str(old.get("text") or "").strip():
+            items = [{"text": str(old["text"]).strip(), "at": _float(old.get("at"), now)}]
+    items.append({"text": text, "at": now})
+    items = items[-20:]
+    write_json(SAY_PENDING, {"text": items[0]["text"], "at": items[0].get("at", now),
+                             "items": items})
+    return True
+
+
 def _say_event(st, ctx, now, said, dry=False):
     """她自己想跟主人说的话：先落成家里的事件，主人不在缸边就排队等发出去。"""
     said = sanitize_her_line(said)
@@ -1486,7 +1514,7 @@ def _say_event(st, ctx, now, said, dry=False):
         return None
     if not dry and not (ctx.get("master_here") or ctx.get("master_recent")):
         try:
-            write_json(SAY_PENDING, {"text": text, "at": now})
+            queue_say(text, now)
         except Exception as e:
             log("say pending fail: %s" % e)
     return _event(st, now, bucket_key(now), "home_voice", said, who="小鲸",

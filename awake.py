@@ -10,7 +10,8 @@
   主人正在说话的 300 秒内不调用模型，让给她和主人。
 - 开关：命令行 python awake.py --minutes 5 [--dry] [--no-send]；禁用：在 home/awake/ 放一个 disabled 文件。
 - 全天模式（--day）：常驻；醒着的时候每隔 12～20 分钟让她醒一小段（2.5 分钟、最多 4 步），
-  她睡着就停、醒了接着来；每小时/每天有输出量预算（budget.json），超了就歇着。
+  她睡着就停、醒了接着来；每小时调用有频率上限；每天调用/字数/主动消息不设条数上限，
+  两次主动找主人之间只按最小间隔避频（间隔没到先排队，晚点补发）。
 """
 import json
 import os
@@ -52,7 +53,6 @@ STEP_MAX_TOKENS = 100
 TRIM_MAX_TOKENS = 180
 PRIORITY = 2                      # 后台档：聊天 0 > 默认 1 > 她自想/节拍 2/3
 MAX_STEPS = 60
-MAX_SAY = 4
 DRAFT_MAX_LINES = 10
 DRAFT_MAX_CHARS = 420
 PAUSE_IF_HUMAN_SEC = 300
@@ -70,16 +70,16 @@ DAY_FIRST_DELAY = 20              # 启动后多久跑第一段
 DAY_TICK = 15                     # 醒着时多久看一次时钟
 DAY_IDLE_TICK = 20                # 睡着/停用时多久看一次
 DEFAULT_GEAR = 3
-SAY_MIN_GAP_SEC = 15 * 60         # 不管哪档：两次主动找主人至少隔这么久（含 life_tick 自己发的）
+SAY_MIN_GAP_SEC = 30 * 60         # 不管哪档：两次主动找主人至少隔这么久（含 life_tick 自己发的；只避频，不设每天上限）
 GEARS = [
-    {"n": 0, "name": "关掉", "gap": None, "minutes": 0, "steps": 0, "day_calls": 0, "hour_calls": 0, "day_chars": 0, "day_say": 0},
-    {"n": 1, "name": "迷糊", "gap": (90 * 60, 120 * 60), "minutes": 2.0, "steps": 2, "day_calls": 12, "hour_calls": 2, "day_chars": 1500, "day_say": 2},
-    {"n": 2, "name": "偶尔醒", "gap": (60 * 60, 90 * 60), "minutes": 2.0, "steps": 3, "day_calls": 20, "hour_calls": 3, "day_chars": 2500, "day_say": 3},
-    {"n": 3, "name": "平常", "gap": (35 * 60, 55 * 60), "minutes": 2.5, "steps": 3, "day_calls": 30, "hour_calls": 4, "day_chars": 3500, "day_say": 4},
-    {"n": 4, "name": "常醒", "gap": (20 * 60, 35 * 60), "minutes": 2.5, "steps": 4, "day_calls": 45, "hour_calls": 6, "day_chars": 5000, "day_say": 5},
-    {"n": 5, "name": "很醒", "gap": (12 * 60, 20 * 60), "minutes": 2.5, "steps": 4, "day_calls": 60, "hour_calls": 8, "day_chars": 6000, "day_say": 7},
-    {"n": 6, "name": "几乎一直醒", "gap": (6 * 60, 10 * 60), "minutes": 3.0, "steps": 5, "day_calls": 90, "hour_calls": 12, "day_chars": 9000, "day_say": 9},
-    {"n": 7, "name": "一直醒", "gap": (2 * 60, 4 * 60), "minutes": 3.0, "steps": 6, "day_calls": 150, "hour_calls": 20, "day_chars": 15000, "day_say": 12},
+    {"n": 0, "name": "关掉", "gap": None, "minutes": 0, "steps": 0, "hour_calls": 0},
+    {"n": 1, "name": "迷糊", "gap": (90 * 60, 120 * 60), "minutes": 2.0, "steps": 2, "hour_calls": 2},
+    {"n": 2, "name": "偶尔醒", "gap": (60 * 60, 90 * 60), "minutes": 2.0, "steps": 3, "hour_calls": 3},
+    {"n": 3, "name": "平常", "gap": (35 * 60, 55 * 60), "minutes": 2.5, "steps": 3, "hour_calls": 4},
+    {"n": 4, "name": "常醒", "gap": (20 * 60, 35 * 60), "minutes": 2.5, "steps": 4, "hour_calls": 6},
+    {"n": 5, "name": "很醒", "gap": (12 * 60, 20 * 60), "minutes": 2.5, "steps": 4, "hour_calls": 8},
+    {"n": 6, "name": "几乎一直醒", "gap": (6 * 60, 10 * 60), "minutes": 3.0, "steps": 5, "hour_calls": 12},
+    {"n": 7, "name": "一直醒", "gap": (2 * 60, 4 * 60), "minutes": 3.0, "steps": 6, "hour_calls": 20},
 ]
 GEAR_BY_N = {g["n"]: g for g in GEARS}
 
@@ -181,10 +181,6 @@ def budget_block(now, cfg=None):
     b = _budget_load(now)
     hk = time.strftime("%Y-%m-%dT%H", time.localtime(now))
     h = b["hours"].get(hk) or {}
-    if int(b.get("calls", 0)) >= int(cfg["day_calls"]):
-        return "daily_calls"
-    if int(b.get("chars", 0)) >= int(cfg["day_chars"]):
-        return "daily_chars"
     if int(h.get("calls", 0)) >= int(cfg["hour_calls"]):
         return "hourly_calls"
     return ""
@@ -251,6 +247,7 @@ def parse_reply(raw):
         s = line.strip()
         if not s:
             continue
+        s = s.translate(brain.T2S)  # 繁体标记/正文先归一（想對主人說、最終輸出等）
         # 小模型会写“（翻记忆）想问：…”：先把括号标记归成标记行
         s = re.sub(r"^[（(]\s*(翻记忆|查记忆)\s*[）)]\s*(想问(?:问)?\s*[:：])?", r"\1：", s)
         s = re.sub(r"^[（(]\s*(最终输出|最終輸出|想做|去做)\s*[）)]\s*", r"\1：", s)
@@ -396,18 +393,19 @@ def _send_her_say(text, sess, dry, no_send, now=None):
             return {"ok": False, "why": "similar", "text": text}
     except Exception:
         pass
-    if sess["counts"]["say"] >= MAX_SAY:
-        return {"ok": False, "why": "cap", "text": text}
-    cfg = gear_cfg()
-    if int(_budget_load(now).get("says", 0)) >= int(cfg["day_say"]):
-        return {"ok": False, "why": "day_say_cap", "text": text}
     try:
         rows = LT.self_rows()
         last_at = float(rows[-1].get("at") or 0) if rows else 0.0
     except Exception:
         last_at = 0.0
     if last_at and now - last_at < SAY_MIN_GAP_SEC:
-        return {"ok": False, "why": "too_soon", "text": text}
+        queued = False
+        if not dry and not no_send:
+            try:
+                queued = bool(LT.queue_say(text, now))
+            except Exception as e:
+                log("say queue fail: %s" % e)
+        return {"ok": False, "why": "too_soon", "text": text, "queued": queued}
     if dry:
         return {"ok": False, "why": "dry", "would_send": text}
     if no_send:
@@ -425,7 +423,7 @@ def _send_her_say(text, sess, dry, no_send, now=None):
 
 
 def _bump_life_self(now):
-    """让生活节拍也知道刚才主动发过一句：同一套 90 分钟间隔 / 每天 4 条的闸。
+    """让生活节拍也知道刚才主动发过一句：共用最小间隔避频，不设每天条数上限。
     独有临时文件 + 乐观校验重试：life_tick 若恰好同时写盘，不把它的改动盖回去。"""
     p = LIFE_FILE
     try:
@@ -761,8 +759,9 @@ def run_session(minutes=None, dry=False, no_send=False, clock=None, sleeper=None
                 elif kind == "say":
                     actions["想对主人说"] = _send_her_say(val, sess, dry, no_send, now=now)
                 elif kind == "do":
-                    mk = re.search(r"[A-Za-z_]+", val or "")
-                    key = mk.group(0) if mk else ""
+                    words = re.findall(r"[A-Za-z_]+", val or "")
+                    keys = [w for w in words if w in DO_KEYS]
+                    key = keys[0] if keys else (words[0] if words else "")
                     if key and key == last_do:
                         r = {"ok": True, "same": True, "do": key}  # 同一轮里重复想做同一件事：不重复塞收件箱
                     else:
@@ -1053,9 +1052,9 @@ def show_gears():
     print("当前档位：%d（%s）" % (cur, GEAR_BY_N[cur]["name"]))
     for g in GEARS:
         gap = "—" if not g["gap"] else "每 %d～%d 分钟" % (g["gap"][0] // 60, g["gap"][1] // 60)
-        print("  %s %d %-6s %s · 每次 %.1f 分钟/%d 步 · 每天调用 %d / 字 %d / 找主人≤%d · 每小时调用 %d" % (
+        print("  %s %d %-6s %s · 每次 %.1f 分钟/%d 步 · 每小时调用≤%d（每天/主动消息不设上限）" % (
             "→" if g["n"] == cur else " ", g["n"], g["name"], gap, g["minutes"], g["steps"],
-            g["day_calls"], g["day_chars"], g["day_say"], g["hour_calls"]))
+            g["hour_calls"]))
     print("（换档：python awake.py --gear <0-7>，全天模式立刻生效，不用重启）")
     return 0
 
@@ -1074,11 +1073,9 @@ def status():
             print("  上一段：%s %s 步 收尾=%s %s" % (
                 time.strftime("%H:%M", time.localtime(ls.get("at") or 0)), ls.get("steps"),
                 ls.get("end_reason"), ("「%s」" % str(ls.get("final_output"))[:40]) if ls.get("final_output") else ""))
-        cfg = GEAR_BY_N[get_gear()]
         b = st.get("budget") or {}
-        print("  今日已用：调用 %s/%d · 字 %s/%d · 找主人 %s/%d" % (
-            b.get("calls", 0), cfg["day_calls"], b.get("chars", 0), cfg["day_chars"],
-            b.get("says", 0), cfg["day_say"]))
+        print("  今日已用：调用 %s · 字 %s · 找主人 %s（不设每天上限；只按间隔避频）" % (
+            b.get("calls", 0), b.get("chars", 0), b.get("says", 0)))
     else:
         print("全天模式：没跑过")
     d = HW.read_json(LATEST, None)

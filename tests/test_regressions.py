@@ -267,6 +267,65 @@ class SelfCheck1219Test(unittest.TestCase):
         self.assertFalse(brain.keeps_asleep_on_message("主人", "醒醒，起床啦"))
         self.assertFalse(brain.keeps_asleep_on_message("陌生人", "晚安"))
 
+    def test_text_normalization_and_draw_memory_routing(self):
+        import awake, brain, intent as IT, life_tick as LT, home_lines as HL
+        import memory_events as ME
+        self.assertEqual(awake.parse_reply("想對主人說：主人你回來的時候，我也在水裡等你喔～"),
+                         [("say", "主人你回来的时候，我也在水里等你喔～")])
+        self.assertEqual(awake.parse_reply("最终输出：主人回来啦～"), [("final", "主人回来啦～")])
+        self.assertEqual(IT._clean_say("主人能来做我的大白飯嗎？"), "主人能来做我的大白饭吗？")
+        self.assertEqual(IT._clean_say("呜...主人能来吗？"), "呜……主人能来吗？")
+        self.assertEqual(LT.clean("主人在吗？"), "主人在吗？")
+        self.assertEqual(LT.clean("主人快回来！"), "主人快回来！")
+        self.assertEqual("握蜡笔点圈圈،塗红黄，放边上曬太陽".translate(brain.T2S),
+                         "握蜡笔点圈圈，涂红黄，放边上晒太阳")
+        for _cond, lines in HL.POOLS["effect_wait_master"]:
+            for ln in lines:
+                self.assertNotIn("主人还在外面", ln)
+                self.assertNotIn("快点进来", ln)
+        now = 1797754506.0
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        rows = [
+            {"id": "e-photo", "kind": "photo", "who": "主人", "op": "photo",
+             "text": "看看雪", "at": now - 3600, "day": day, "salience": 80},
+            {"id": "e-draw", "kind": "draw", "who": "小鲸", "op": "home_draw",
+             "text": "你画了一张画，涂了红黄圈圈", "at": now - 1800, "day": day, "salience": 60},
+        ]
+        with mock.patch.object(ME, "_events", return_value=rows), mock.patch.object(ME, "_qvec", return_value=[]):
+            out, _cov, meta = ME.retrieve("主人有没有看过我的画？", speaker="主人", now=now)
+        joined = "\n".join(out)
+        self.assertEqual((meta or {}).get("route"), "draw")
+        self.assertIn("画了一张画", joined)
+        self.assertNotIn("照片", joined)
+
+    def test_say_spacing_queues_and_diary_has_no_length_cap(self):
+        import awake, home_world as HW, life_tick as LT
+        self.assertEqual(awake.SAY_MIN_GAP_SEC, 30 * 60)
+        self.assertEqual(LT.MIN_GAP, 30 * 60)
+        self.assertFalse(hasattr(LT, "SELF_CAP"))
+        self.assertFalse(hasattr(awake, "MAX_SAY"))
+        self.assertTrue(LT.diary_ok("今天玩得很开心，主人抱了我好几次，还一起吹了泡泡。" * 30))
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "say_pending.json")
+            with mock.patch.object(LT, "SAY_PENDING", p), mock.patch.object(HW, "SAY_PENDING", p):
+                self.assertTrue(HW.queue_say("第一句", now=1000))
+                self.assertTrue(HW.queue_say("第二句", now=1001))
+                data = json.load(open(p, encoding="utf-8"))
+                self.assertEqual(len(data["items"]), 2)
+                self.assertEqual(data["text"], "第一句")
+                with mock.patch.object(LT, "self_rows", return_value=[{"at": 1002, "text": "刚发过"}]),                         mock.patch.object(LT, "last_self_texts", return_value=[]),                         mock.patch.object(LT, "record_self") as rec:
+                    log = LT._send_her_own_say({}, 1100)
+                    self.assertIn("wait", log)
+                    rec.assert_not_called()
+                    self.assertTrue(os.path.exists(p))
+                with mock.patch.object(LT, "self_rows", return_value=[{"at": 1002, "text": "很久前"}]),                         mock.patch.object(LT, "last_self_texts", return_value=[]),                         mock.patch.object(LT, "record_self") as rec:
+                    log = LT._send_her_own_say({}, 3000)
+                    self.assertIn("sent", log)
+                    self.assertEqual(rec.call_args[0][0], "第一句")
+                    data2 = json.load(open(p, encoding="utf-8"))
+                    self.assertEqual(len(data2["items"]), 1)
+                    self.assertEqual(data2["text"], "第二句")
+
     def test_trim_sentences_keeps_quotes_balanced_and_ignores_wave(self):
         import brain
         got = brain.trim_sentences("是“咕噜～”“汪汪～”呀。第二句。第三句。", 2)

@@ -49,6 +49,8 @@ class Base(unittest.TestCase):
             mock.patch.object(AW, "GEAR_FILE", os.path.join(self.aw_dir, "gear.json")),
             mock.patch.object(AW, "MODEL_OFF", os.path.join(self.tmp, "model-off")),
             mock.patch.object(AW, "TURNS_FILE", os.path.join(self.tmp, "turns.jsonl")),
+            mock.patch.object(AW.LT, "SAY_PENDING", os.path.join(self.tmp, "say_pending.json")),
+            mock.patch.object(AW.HW, "SAY_PENDING", os.path.join(self.tmp, "say_pending.json")),
             mock.patch.object(AW.LT, "self_rows", lambda: []),
             mock.patch.object(AW.HW, "INBOX", self.inbox),
             mock.patch.object(AW.HW, "enabled", lambda: True),
@@ -283,12 +285,12 @@ class FlowTest(Base):
              mock.patch.object(AW.LT, "too_similar", lambda t, r: t in r), \
              mock.patch.object(AW.LT, "record_self") as rec:
             sess = AW.run_session(minutes=5, clock=self.clock, sleeper=self.clock.sleep, quiet=True)
-        # 话一跟最近说过的一样被滤掉；其余真的记下来的才计数
+        # 话一跟最近说过的一样被滤掉；不设每段/每天条数上限，话二、话三、话四都记下
         sent = [c.args[0] for c in rec.call_args_list]
         self.assertNotIn("话一", sent)
         self.assertIn("话二", sent)
         self.assertIn("话三", sent)
-        self.assertLessEqual(len(sent), AW.MAX_SAY)
+        self.assertIn("话四", sent)
 
     def test_dry_writes_nothing_outside(self):
         replies = [
@@ -351,15 +353,9 @@ class BudgetTest(Base):
             return "想法%d" % n["i"]
         return model, n
 
-    def test_daily_call_cap(self):
-        cfg = AW.GEAR_BY_N[3]
-        self.set_budget(calls=cfg["day_calls"] - 1)
-        model, n = self._counting_model()
-        sess = self._run(model)
-        self.assertEqual(sess["end_reason"], "budget:daily_calls")
-        self.assertEqual(n["i"], 1)
-        b = json.load(open(AW.BUDGET, encoding="utf-8"))
-        self.assertEqual(b["calls"], cfg["day_calls"])
+    def test_daily_calls_not_capped(self):
+        self.set_budget(calls=99999, chars=999999)
+        self.assertEqual(AW.budget_block(self.clock.t), "")
 
     def test_hourly_call_cap(self):
         cfg = AW.GEAR_BY_N[3]
@@ -369,29 +365,25 @@ class BudgetTest(Base):
         self.assertEqual(sess["end_reason"], "budget:hourly_calls")
         self.assertEqual(n["i"], 1)
 
-    def test_daily_chars_cap(self):
+    def test_hourly_cap_still_applies_after_big_days(self):
         cfg = AW.GEAR_BY_N[3]
-        self.set_budget(chars=cfg["day_chars"] - 1)
-        model, n = self._counting_model()
-        sess = self._run(model)
-        self.assertEqual(sess["end_reason"], "budget:daily_chars")
-        self.assertEqual(n["i"], 1)
+        self.set_budget(calls=99999, chars=999999, hour_calls=cfg["hour_calls"])
+        self.assertEqual(AW.budget_block(self.clock.t), "hourly_calls")
 
-    def test_gear_lower_caps_tighter(self):
-        self.assertLess(AW.GEAR_BY_N[1]["day_calls"], AW.GEAR_BY_N[3]["day_calls"])
-        self.assertLess(AW.GEAR_BY_N[3]["day_calls"], AW.GEAR_BY_N[7]["day_calls"])
+    def test_gear_hourly_caps_ordered(self):
+        self.assertLess(AW.GEAR_BY_N[1]["hour_calls"], AW.GEAR_BY_N[3]["hour_calls"])
+        self.assertLess(AW.GEAR_BY_N[3]["hour_calls"], AW.GEAR_BY_N[7]["hour_calls"])
         self.set_gear(1)
-        self.set_budget(calls=AW.GEAR_BY_N[1]["day_calls"])
-        self.assertEqual(AW.budget_block(self.clock.t), "daily_calls")
+        self.set_budget(hour_calls=AW.GEAR_BY_N[1]["hour_calls"])
+        self.assertEqual(AW.budget_block(self.clock.t), "hourly_calls")
 
     def test_gear_zero_manual_uses_top_budget(self):
         self.set_gear(0)
         self.assertEqual(AW.gear_cfg()["n"], 7)
 
-    def test_daily_say_cap(self):
+    def test_daily_say_not_capped(self):
         self.set_gear(5)
-        cap = AW.GEAR_BY_N[5]["day_say"]
-        self.set_budget(says=cap - 1)  # 造一次真实发送就到当天上限
+        self.set_budget(says=9999)  # 以前到日上限就发不了；现在不设上限，照常发
         replies = ["想对主人说：第一句", "想对主人说：第二句", "最终输出：好"]
         fn, calls = self.fake_model(replies)
         with mock.patch.object(AW, "_model", lambda prompt, **k: fn([{"role": "system", "content": ""}, {"role": "user", "content": prompt}], **k) or ""), \
@@ -401,12 +393,12 @@ class BudgetTest(Base):
              mock.patch.object(AW.LT, "too_similar", lambda t, r: False), \
              mock.patch.object(AW.LT, "record_self") as rec:
             sess = AW.run_session(minutes=5, clock=self.clock, sleeper=self.clock.sleep, quiet=True)
-        rec.assert_called_once_with("第一句")
+        self.assertEqual([c.args[0] for c in rec.call_args_list], ["第一句", "第二句"])
         ways = [(s.get("actions") or {}).get("想对主人说", {}).get("why") for s in sess["steps"] if s.get("actions")]
-        self.assertIn("day_say_cap", ways)
+        self.assertNotIn("day_say_cap", ways)
         b = json.load(open(AW.BUDGET, encoding="utf-8"))
-        self.assertEqual(b["says"], cap)
-        self.assertEqual(sess["counts"]["say"], 1)  # 只有真发出去的才计数
+        self.assertEqual(b["says"], 10001)
+        self.assertEqual(sess["counts"]["say"], 2)  # 只有真发出去的才计数
 
     def test_say_min_gap_any_gear(self):
         self.set_gear(7)  # 就算一直醒，也不能短时间连着找主人
@@ -422,6 +414,8 @@ class BudgetTest(Base):
             sess = AW.run_session(minutes=5, clock=self.clock, sleeper=self.clock.sleep, quiet=True)
         ways = [(s.get("actions") or {}).get("想对主人说", {}).get("why") for s in sess["steps"] if s.get("actions")]
         self.assertIn("too_soon", ways)
+        pending = json.load(open(AW.LT.SAY_PENDING, encoding="utf-8"))
+        self.assertEqual(pending["text"], "主人～")
 
 
 class GearTest(Base):
@@ -441,9 +435,7 @@ class GearTest(Base):
         for a, b in zip(gs, gs[1:]):
             self.assertLessEqual(b["gap"][0], a["gap"][0])
             self.assertLessEqual(b["gap"][1], a["gap"][1])
-            self.assertGreaterEqual(b["day_calls"], a["day_calls"])
-            self.assertGreaterEqual(b["day_say"], a["day_say"])
-            self.assertLessEqual(b["day_say"], 12)  # 最高档也不能太频繁找主人
+            self.assertGreaterEqual(b["hour_calls"], a["hour_calls"])
 
 
 class NewMessagesTest(Base):
@@ -511,13 +503,13 @@ class DayModeTest(Base):
     def test_day_skips_when_budget_exhausted(self):
         log = []
         self.set_gear(1)
-        self.set_budget(calls=AW.GEAR_BY_N[1]["day_calls"])
+        self.set_budget(hour_calls=AW.GEAR_BY_N[1]["hour_calls"])
         with mock.patch.object(AW, "run_session", self._stub_session(log)), \
              mock.patch.object(AW.HW, "read_context", lambda now: self.ctx()), \
              mock.patch.object(AW, "DAY_FIRST_DELAY", 0):
             r = AW.run_day(clock=self.clock, sleeper=self.clock.sleep, quiet=True, max_loops=1)
         self.assertEqual(len(log), 0)
-        self.assertEqual(r["last_state"], "budget:daily_calls")
+        self.assertEqual(r["last_state"], "budget:hourly_calls")
         day = json.load(open(AW.DAY, encoding="utf-8"))
         self.assertEqual(day["state"], "stopped")
 
