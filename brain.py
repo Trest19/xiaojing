@@ -99,6 +99,24 @@ def concern_weight(ids):
     return CMAP.get(int(ids[0]), {}).get("weight", 3) if ids else 3
 
 
+def _warm_tease_text(text):
+    """主人带着亲昵小名/笑脸的逗（傻鲸鲸、嘿嘿嘿）是玩，不是“被笑/被凶”。"""
+    return bool(EM._warm_address(text or ""))
+
+
+def _is_warm_tease_episode(ep):
+    ids = [int(x) for x in (ep.get("concern_ids") or [])]
+    if 2 not in ids:
+        return False
+    return _warm_tease_text(ep.get("verbatim") or ep.get("object_ref") or "")
+
+
+def event_op_for_ledger(op, content, speaker="主人"):
+    if op == "tease" and speaker == "主人" and _warm_tease_text(content):
+        return "message"
+    return op
+
+
 def rebuild():
     events = []
     for i in range(3):
@@ -107,6 +125,7 @@ def rebuild():
     mapping = read_json(os.path.join(ROOT, "persona", "concerns-map.json"), {})
     concerns = read_json(os.path.join(ROOT, "persona", "concerns.json"), {"concerns": CONCERNS})
     out = EB.build(events, concerns, mapping, days=2, now=time.time(), human_at=0)
+    out["episodes"] = [ep for ep in (out.get("episodes") or []) if not _is_warm_tease_episode(ep)]
     write_json(os.path.join(PING, "episode-v2.json"), out)
     return out
 
@@ -606,8 +625,12 @@ def full_feed_issue(text, sat=None, op="message"):
     if sat is None or float(sat) < 85:
         return []
     if asks_food_when_full(text):
-        return ["你刚被喂得饱饱的（肚子很饱）：别说还饿或还想吃，按吃饱了答一句，谢谢/吃饱了就好"]
+        return ["你刚被喂得饱饱的（肚子很饱）：别说还饿或还想吃；用两岁宝宝的话回应主人（抱抱、吃饱饱啦），别像大人说“谢谢”"]
     return []
+
+
+def full_feed_fallback(content=""):
+    return "抱抱～小鲸吃饱啦～" if "抱" in (content or "") else "小鲸吃饱饱啦～"
 
 
 def rice_hungry(sat):
@@ -1028,7 +1051,7 @@ def do_turn(user_text, sight="", channel="", play=None):
     em = EM.turn(op, content, content, speaker, now, extra_ops=event_ops[1:])
     if sight:
         em = EM.turn("photo", "", "", speaker, now)
-    add_event(op, seen_user, who, now)
+    add_event(event_op_for_ledger(op, content, speaker), seen_user, who, now)
     for aop in event_ops[1:]:
         add_event(aop, seen_user, who, now)
     if sight:
@@ -1183,7 +1206,7 @@ def do_turn(user_text, sight="", channel="", play=None):
         messages[0] = sysmsg("；".join(ff))
         text = polish(gen(messages))
         if full_feed_issue(text, sat, op):
-            text = "谢谢，吃饱啦～"
+            text = full_feed_fallback(content)
     if not CJK_RE.search(text or ""):
         messages[0] = sysmsg("用一句简单的中文回答，不要只发标点或符号。")
         text = polish(gen(messages))

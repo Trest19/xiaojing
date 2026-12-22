@@ -311,8 +311,8 @@ class SelfCheck1219Test(unittest.TestCase):
                 self.assertTrue(HW.queue_say("第一句", now=1000))
                 self.assertTrue(HW.queue_say("第二句", now=1001))
                 data = json.load(open(p, encoding="utf-8"))
-                self.assertEqual(len(data["items"]), 2)
-                self.assertEqual(data["text"], "第一句")
+                self.assertEqual(len(data["items"]), 1)
+                self.assertEqual(data["text"], "第二句")  # 冷却期间只留最新一句
                 with mock.patch.object(LT, "self_rows", return_value=[{"at": 1002, "text": "刚发过"}]),                         mock.patch.object(LT, "last_self_texts", return_value=[]),                         mock.patch.object(LT, "record_self") as rec:
                     log = LT._send_her_own_say({}, 1100)
                     self.assertIn("wait", log)
@@ -321,10 +321,81 @@ class SelfCheck1219Test(unittest.TestCase):
                 with mock.patch.object(LT, "self_rows", return_value=[{"at": 1002, "text": "很久前"}]),                         mock.patch.object(LT, "last_self_texts", return_value=[]),                         mock.patch.object(LT, "record_self") as rec:
                     log = LT._send_her_own_say({}, 3000)
                     self.assertIn("sent", log)
-                    self.assertEqual(rec.call_args[0][0], "第一句")
-                    data2 = json.load(open(p, encoding="utf-8"))
-                    self.assertEqual(len(data2["items"]), 1)
-                    self.assertEqual(data2["text"], "第二句")
+                    self.assertEqual(rec.call_args[0][0], "第二句")
+                    self.assertFalse(os.path.exists(p))
+
+    def test_pending_say_rechecks_satiety_and_counts_self(self):
+        import life_tick as LT, home_world as HW
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "say_pending.json")
+            with mock.patch.object(LT, "SAY_PENDING", p), mock.patch.object(HW, "SAY_PENDING", p):
+                HW.queue_say("快回家！我好饿！", now=1000)
+                with mock.patch.object(LT, "self_rows", return_value=[{"at": 1000, "text": "旧"}]),                         mock.patch.object(LT, "last_self_texts", return_value=[]),                         mock.patch.object(LT, "record_self") as rec:
+                    log = LT._send_her_own_say({}, 10000, sat=96)
+                    self.assertEqual(log, "")
+                    rec.assert_not_called()
+                self.assertFalse(os.path.exists(p))
+                HW.queue_say("主人陪我玩～", now=10000)
+                st = {}
+                with mock.patch.object(LT, "self_rows", return_value=[{"at": 1000, "text": "旧"}]),                         mock.patch.object(LT, "last_self_texts", return_value=[]),                         mock.patch.object(LT, "record_self") as rec,                         mock.patch.object(HW, "read_context", return_value={"master_here": False}):
+                    log = LT._send_her_own_say(st, 20000, sat=96)
+                    self.assertIn("sent", log)
+                    self.assertEqual(st.get("self_count"), 1)
+            import chat_server as CS
+            payload = CS.awake_payload()
+            self.assertTrue(payload.get("ok"))
+            self.assertTrue(all("hour_calls" in g for g in payload.get("gears") or []))
+
+    def test_meta_leak_meal_dedupe_and_yesterday_filter(self):
+        import awake, narrative as N, memory_events as ME
+        self.assertEqual(awake._clean_out("&lt;想对主说&gt;主人抱我一下～", 160), "主人抱我一下～")
+        self.assertTrue(awake._bad_meta_final("想对主说主人抱我一下～"))
+        now = 1797893986.0
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        events = [
+            {"op": "feed", "who": "他", "channel": "小鱼-本地聊天", "verbatim": "来吃早饭吧", "at": now - 3 * 3600},
+            {"op": "feed", "who": "他", "channel": "小鱼-本地聊天", "verbatim": "来吃饭", "at": now - 2 * 3600},
+            {"op": "home_feed", "who": "他", "channel": "home", "verbatim": "主人喂小饼干", "at": now - 1800},
+        ]
+        turns = [{"who": "主人", "user": "来吃早饭吧", "assistant": "吃", "at": now - 3 * 3600}]
+        with mock.patch.object(N, "_self_for", return_value=[]):
+            txt = N._summary(day, turns, events, {})
+        self.assertIn("喂了我3次饭", txt)
+        same = [dict(e, at=now - 180 - i * 60) for i, e in enumerate(events)]
+        with mock.patch.object(N, "_self_for", return_value=[]):
+            txt2 = N._summary(day, turns, same, {})
+        self.assertIn("喂了我1次饭", txt2)
+        rows = [
+            {"id": "e-old", "kind": "bath", "who": "主人", "op": "home_bath",
+             "text": "主人给你放了洗澡水", "at": now - 11 * 86400, "day": "2026-12-11", "salience": 45},
+            {"id": "e-new", "kind": "bath", "who": "主人", "op": "home_bath",
+             "text": "主人带你去洗澡，你进了浴盆", "at": now - 9 * 3600, "day": "2026-12-21", "salience": 45},
+        ]
+        with mock.patch.object(ME, "_events", return_value=rows), mock.patch.object(ME, "_qvec", return_value=[]):
+            out, _cov, _meta = ME.retrieve("主人昨天有没有给我洗澡？", speaker="主人", now=now)
+        self.assertTrue(any("12-21" in x for x in out))
+        self.assertFalse(any("12-11" in x for x in out))
+
+    def test_play_start_timeout_retries_instead_of_fake_tired(self):
+        import chat_server as CS
+        with mock.patch.object(CS.IT, "play_start", return_value=None),                 mock.patch.object(CS, "model_up", return_value=True),                 mock.patch.object(CS, "_write_inbox") as write,                 mock.patch.object(CS.HW, "mark_master"),                 mock.patch.object(CS.HW, "read_context", return_value={"asleep": False}),                 mock.patch.object(CS.HW, "load_state", return_value={}):
+            code, obj = CS.Handler._play_start_data(None, {"kind": "tickle"})
+        self.assertEqual(code, 200)
+        self.assertTrue(obj.get("waking"))
+        self.assertTrue(obj.get("slow"))
+        write.assert_not_called()
+
+    def test_warm_tease_is_play_and_feed_fallback_is_toddler(self):
+        import brain, focus
+        self.assertEqual(brain.event_op_for_ledger("tease", "傻鲸鲸，嘿嘿嘿", "主人"), "message")
+        self.assertEqual(brain.event_op_for_ledger("tease", "小鲸老是不肯洗澡，好坏", "主人"), "tease")
+        self.assertTrue(brain._is_warm_tease_episode({"concern_ids": [2], "verbatim": "傻鲸鲸，嘿嘿嘿"}))
+        self.assertFalse(brain._is_warm_tease_episode({"concern_ids": [2], "verbatim": "小鲸好坏"}))
+        fb = brain.full_feed_fallback("小馋鲸，抱一个就给你吃大白饭")
+        self.assertIn("抱抱", fb)
+        self.assertNotIn("谢谢", fb)
+        self.assertIn("谈条件", focus.build("小馋鲸，抱一个就给你吃大白饭", "主人"))
+        self.assertIn("两岁宝宝", " ".join(brain.full_feed_issue("想吃大白饭", 100, "feed")))
 
     def test_trim_sentences_keeps_quotes_balanced_and_ignores_wave(self):
         import brain
@@ -425,10 +496,10 @@ class SelfCheck1219Test(unittest.TestCase):
             old, _c2, _m2 = ME.retrieve("以前你住在哪呀", speaker="主人", now=now)
             self.assertTrue(any("纸盒" in x for x in old))
         events = [
-            {"op": "feed", "who": "他", "channel": "小鱼-本地聊天", "verbatim": "来吃饭吧", "at": now - 100},
-            {"op": "home_feed", "who": "他", "channel": "home", "verbatim": "主人喂小饼干", "at": now - 50},
+            {"op": "feed", "who": "他", "channel": "小鱼-本地聊天", "verbatim": "来吃饭吧", "at": now - 2 * 3600},
+            {"op": "home_feed", "who": "他", "channel": "home", "verbatim": "主人喂小饼干", "at": now - 1800},
         ]
-        turns = [{"who": "主人", "user": "来吃饭吧", "assistant": "吃", "at": now - 100}]
+        turns = [{"who": "主人", "user": "来吃饭吧", "assistant": "吃", "at": now - 2 * 3600}]
         with mock.patch.object(N, "_self_for", return_value=[]):
             txt = N._summary(day, turns, events, {})
         self.assertIn("喂了我2次饭", txt)

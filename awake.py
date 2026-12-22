@@ -210,8 +210,9 @@ def _budget_add_session(now):
 def _clean_out(text, limit=80):
     """出嘴/入草稿前统一清洗：去 HTML/外文/繁转简/引号/括号/多余句子；至少 2 个汉字才留。"""
     s = str(text or "").strip()
+    s = s.replace("&lt;", "<").replace("&gt;", ">")
     s = re.sub(r"<[^>]{0,200}>", "", s)
-    s = re.sub(r"&(?:lt|gt|amp|nbsp|quot|#\d+);", "", s)
+    s = re.sub(r"&(?:amp|nbsp|quot|#\d+);", "", s)
     s = re.sub(r"[<>《》]", "", s)
     s = re.sub(r"[“”\"「」『』]", "", s)
     try:
@@ -232,7 +233,7 @@ def _clean_note(text):
     return s
 
 
-_META_FINAL_RE = re.compile(r"已写入|准备结束|这段醒时|最终输出|想对.{1,8}说\s*[>：:]")
+_META_FINAL_RE = re.compile(r"已写入|准备结束|这段醒时|最终输出|想对.{1,8}说\s*[>：:]|^想对.{1,8}说")
 
 
 def _bad_meta_final(text):

@@ -1476,25 +1476,14 @@ def _similar_say(a, b):
 
 
 def queue_say(text, now=None):
-    """她想说但暂时不能马上发的话：排队等间隔到了再发，不丢。"""
+    """她想说但暂时不能马上发的话：同一段冷却里只留最新一句，等间隔到了再发。"""
     now = time.time() if now is None else now
     text = str(text or "").strip()[:80]
     if not text:
         return False
-    old = read_json(SAY_PENDING, None)
-    items = []
-    if isinstance(old, dict):
-        if isinstance(old.get("items"), list):
-            items = [x for x in old["items"]
-                     if isinstance(x, dict) and str(x.get("text") or "").strip()]
-        elif str(old.get("text") or "").strip():
-            items = [{"text": str(old["text"]).strip(), "at": _float(old.get("at"), now)}]
-    items.append({"text": text, "at": now})
-    items = items[-20:]
-    write_json(SAY_PENDING, {"text": items[0]["text"], "at": items[0].get("at", now),
-                             "items": items})
+    items = [{"text": text, "at": now}]
+    write_json(SAY_PENDING, {"text": text, "at": now, "items": items})
     return True
-
 
 def _say_event(st, ctx, now, said, dry=False):
     """她自己想跟主人说的话：先落成家里的事件，主人不在缸边就排队等发出去。"""

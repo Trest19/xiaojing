@@ -418,11 +418,24 @@ def _quote(s, n=26):
     return s[:n]
 
 
+def _meal_feeds(rows, gap=15 * 60):
+    """同一顿饭连着几条喂饭只算一次；隔 15 分钟以上才算下一顿。"""
+    rows = sorted(rows or [], key=lambda r: float(r.get("at") or 0))
+    out, last = [], None
+    for r in rows:
+        at = float(r.get("at") or 0)
+        if last is not None and at - last <= gap:
+            continue
+        out.append(r)
+        last = at
+    return out
+
+
 def diary_material(now, rows):
     owner = [r for r in rows if (r.get("who") or "他") == "他" and r.get("op") == "message"
              and (r.get("verbatim") or "").strip()]
-    feeds = [r for r in rows if r.get("op") in ("feed", "home_feed")
-             and (r.get("who") or "他") == "他"]
+    feeds = _meal_feeds([r for r in rows if r.get("op") in ("feed", "home_feed")
+                         and (r.get("who") or "他") == "他"])
     pets = [r for r in rows if r.get("op") in ("pet", "repair", "return")
             and (r.get("who") or "他") == "他"]
     selfs = today_self(now)
@@ -741,6 +754,7 @@ def _pending_items(raw, now):
         if isinstance(raw.get("items"), list):
             items = [x for x in raw["items"]
                      if isinstance(x, dict) and str(x.get("text") or "").strip()]
+            items = items[-1:] if items else []
         elif str(raw.get("text") or "").strip():
             items = [{"text": str(raw["text"]).strip(), "at": float(raw.get("at") or now)}]
     return items
@@ -774,13 +788,41 @@ def queue_say(text, now=None):
     return True
 
 
-def _send_her_own_say(st, now, dry=False):
+def _stale_pending_say(text, sat, now):
+    """排队期间情况变了：饱了就不再发旧的“好饿”，主人在场就不再发“快回家”。"""
+    t = str(text or "")
+    if re.search(r"饿|大白饭|白饭|饭饭|吃饭|想吃|咕咕", t) and sat is not None and float(sat) >= 45:
+        return True
+    try:
+        if HW is not None:
+            ctx = HW.read_context(now)
+            if ctx.get("master_here") and re.search(r"快回家|快回来|回来|想主人|等你", t):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _send_her_own_say(st, now, dry=False, sat=None):
     """她自己想说的话：不套理由表、不设每天条数上限；按最小间隔避频，间隔没到先留着。"""
     if not SAY_PENDING:
         return ""
     items = _pending_items(read_json(SAY_PENDING, None), now)
     if not items:
         return ""
+    if sat is None:
+        try:
+            sat = S.peek(now)
+        except Exception:
+            sat = None
+    kept = [x for x in items if not _stale_pending_say(x.get("text"), sat, now)]
+    if len(kept) != len(items):
+        log("say drop stale pending: %d" % (len(items) - len(kept)))
+        items = kept
+        if not dry:
+            _save_pending(items, now)
+        if not items:
+            return ""
     last_at = 0.0
     try:
         rows = self_rows()
@@ -807,6 +849,7 @@ def _send_her_own_say(st, now, dry=False):
         items.pop(0)
         _save_pending(items, now)
         st["last_self_at"] = now
+        st["self_count"] = int(st.get("self_count") or 0) + 1
         return "sent(her-own): %s" % text
     except Exception as e:
         log("say send fail: %s" % e)
@@ -907,7 +950,7 @@ def tick_once(dry=False, force_send=False):
         G.daily(now, dry=dry)
     except Exception as e:
         log("self/growth fail: %s" % e)
-    say_log = "" if owner_recent else _send_her_own_say(st, now, dry=dry)
+    say_log = "" if owner_recent else _send_her_own_say(st, now, dry=dry, sat=sat)
     if say_log:
         send_log = say_log
     if not asleep:

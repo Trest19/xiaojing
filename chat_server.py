@@ -547,8 +547,7 @@ def awake_payload():
     for g in AW.GEARS:
         gap = g.get("gap")
         gears.append({"n": g["n"], "name": g["name"], "minutes": g["minutes"],
-                      "steps": g["steps"], "day_say": g["day_say"],
-                      "day_calls": g["day_calls"],
+                      "steps": g["steps"], "hour_calls": g.get("hour_calls"),
                       "gap_min": (gap[0] // 60) if gap else None,
                       "gap_max": (gap[1] // 60) if gap else None})
     day = AW.HW.read_json(AW.DAY, {}) or {}
@@ -837,18 +836,16 @@ class Handler(BaseHTTPRequestHandler):
             dec = IT.play_start(kind, ctx, st, now)
         except Exception as e:
             log_line("play start fail: %s" % e)
+        if not dec:
+            # 模型超时/没接上：不写“玩累了”的假收尾，让前端稍后重试
+            return 200, {"ok": True, "waking": True, "slow": True}
         uid = uuid.uuid4().hex
         rec = {"action": kind, "text": "", "id": uid, "at": now,
-               "play": {"kind": kind, "round": 1}}
-        if dec:
-            rec["decision"] = dec
+               "play": {"kind": kind, "round": 1}, "decision": dec}
         try:
             _write_inbox(rec)
         except Exception as e:
             return 500, {"error": str(e)}
-        if not dec:
-            # 模型没接上：这一下按原来的单次兜底落，不硬开一局
-            return 200, {"ok": True, "play": {"over": True}}
         sess = {"id": uid, "kind": kind, "round": 1, "her": dec,
                 "options": list(dec.get("options") or []),
                 "log": [{"who": "her", "text": dec.get("line") or ""}],
@@ -886,22 +883,17 @@ class Handler(BaseHTTPRequestHandler):
             dec = IT.play_step(sess["kind"], log, text, ctx, st, now)
         except Exception as e:
             log_line("play step fail: %s" % e)
+        if not dec:
+            # 模型这一步没接上：保留这一局，前端稍后重试
+            return 200, {"ok": True, "waking": True, "slow": True}
         round_no = int(sess.get("round") or 1) + 1
         uid = uuid.uuid4().hex
         rec = {"action": sess["kind"], "text": text, "id": uid, "at": now,
-               "play": {"kind": sess["kind"], "round": round_no}}
-        if dec:
-            rec["decision"] = dec
+               "play": {"kind": sess["kind"], "round": round_no}, "decision": dec}
         try:
             _write_inbox(rec)
         except Exception as e:
             return 500, {"error": str(e)}
-        if not dec:
-            with _play_lock:
-                _play["s"] = None
-            return 200, {"ok": True,
-                         "play": {"over": True,
-                                  "her": {"line": "（打了个小哈欠）不玩啦～"}}}
         end = bool(dec.get("end")) or round_no >= 8
         her = {"do": dec["do"], "line": dec["line"]}
         out = {"id": sess["id"], "kind": sess["kind"], "round": round_no,

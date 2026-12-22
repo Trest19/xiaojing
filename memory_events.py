@@ -653,6 +653,9 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
     temporal = any(k in u for k in TEMP_Q)
     if speaker == "陌生人":
         rows = [r for r in rows if r.get("who") in ("陌生人", "小鲸")]
+    if any(k in u for k in ("今天", "昨天", "前天", "昨晚", "今晚")):
+        day_q, _lab = _pick_day(u, now)
+        rows = [r for r in rows if r.get("day") == day_q]
     lines = []
     if want_out:
         lines.append("你记得：你一直住在家里，没有跟主人出去过；外面的事都是主人拍成照片给你看的。")

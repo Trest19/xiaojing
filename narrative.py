@@ -129,6 +129,18 @@ def _visits(rows, gap=15 * 60):
     return n
 
 
+def _meal_feeds(rows, gap=15 * 60):
+    rows = sorted(rows or [], key=lambda r: float(r.get("at") or 0))
+    out, last = [], None
+    for r in rows:
+        at = float(r.get("at") or 0)
+        if last is not None and at - last <= gap:
+            continue
+        out.append(r)
+        last = at
+    return out
+
+
 def _summary(day, turns, events, diary):
     owner = _owner_turns(turns)
     home = [e for e in events if e.get("channel") == "home"]
@@ -138,7 +150,7 @@ def _summary(day, turns, events, diary):
     visits = _visits(home_master)
     home_mine = [e for e in home if e.get("who") not in ("他", "主人")
                  and e.get("op") in HOME_LIFE_OPS and (e.get("verbatim") or "").strip()]
-    feeds = _ev(events, ("feed", "home_feed"))
+    feeds = _meal_feeds(_ev(events, ("feed", "home_feed")))
     pets = [e for e in events
             if e.get("op") in ("pet", "repair") and e.get("who") in (None, "", "他", "主人")]
     plays = _ev(events, "play")
