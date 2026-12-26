@@ -165,7 +165,7 @@ class IdentityFloorTest(unittest.TestCase):
                                env=dict(os.environ, LEDGER_ROOT=os.path.join(d, "ledger")))
             text = p.stdout.decode("utf-8")
             self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
-        self.assertTrue(text)
+        self.assertEqual(text, "")  # 不编话：模型一直越线就留空
         self.assertNotRegex(text, "助手|小明")
 
 
@@ -391,11 +391,10 @@ class SelfCheck1219Test(unittest.TestCase):
         self.assertEqual(brain.event_op_for_ledger("tease", "小鲸老是不肯洗澡，好坏", "主人"), "tease")
         self.assertTrue(brain._is_warm_tease_episode({"concern_ids": [2], "verbatim": "傻鲸鲸，嘿嘿嘿"}))
         self.assertFalse(brain._is_warm_tease_episode({"concern_ids": [2], "verbatim": "小鲸好坏"}))
-        fb = brain.full_feed_fallback("小馋鲸，抱一个就给你吃大白饭")
-        self.assertIn("抱抱", fb)
-        self.assertNotIn("谢谢", fb)
+        self.assertFalse(hasattr(brain, "full_feed_fallback"))
+        self.assertFalse(hasattr(brain, "full_feed_issue"))
         self.assertIn("谈条件", focus.build("小馋鲸，抱一个就给你吃大白饭", "主人"))
-        self.assertIn("两岁宝宝", " ".join(brain.full_feed_issue("想吃大白饭", 100, "feed")))
+        self.assertEqual(brain.infer_op("小馋鲸，抱一个就给你吃大白饭"), "message")
 
     def test_trim_sentences_keeps_quotes_balanced_and_ignores_wave(self):
         import brain

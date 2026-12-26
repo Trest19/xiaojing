@@ -625,9 +625,12 @@ class Handler(BaseHTTPRequestHandler):
             self._file(os.path.join(HERE, "assets", "xiaoyu.png"), "image/png")
         elif p == "/api/ready":
             up = model_up()
-            if not up:
+            off = model_off()
+            waking = False
+            if not up and not off:
                 wake_model(checked=True)
-            self._send(200, json.dumps({"model": up, "waking": not up}))
+                waking = True
+            self._send(200, json.dumps({"model": up, "waking": waking, "off": off}))
         elif p == "/api/model":
             self._send(200, json.dumps({"chat": True, "loaded": model_up(),
                                         "off": model_off()}))
@@ -1019,6 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
             _status_cache["at"] = 0.0
             reply = r.get("text") or ""
             self._send(200, json.dumps({"reply": reply,
+                                        "note": r.get("note") or "",
                                         "trace": r.get("trace_url") or ""}, ensure_ascii=False))
         except Exception as e:
             _lat_append({"at": t0, "channel": channel,
@@ -1235,8 +1239,9 @@ def main():
             open_page()
         return 0
     log_line("start pid=%d port=%d" % (os.getpid(), PORT))
-    # 默认启动就唤醒模型；--no-model = 只开她的家，等聊天/一起玩时再叫醒
-    set_model_off("--no-model" in sys.argv)
+    # --no-model = 只开她的家；不覆盖用户已经关掉模型的标记（model-off 要等到明确的 on/聊天/一起玩才清）
+    if "--no-model" in sys.argv:
+        set_model_off(True)
     threading.Thread(target=ensure_model, daemon=True).start()
     threading.Thread(target=model_watchdog, daemon=True).start()
     threading.Thread(target=emotion_loop, daemon=True).start()

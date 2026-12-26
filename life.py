@@ -166,6 +166,27 @@ def _read_turns(now):
     return rows
 
 
+def visit_gap(now=None, session_gap=2 * 3600):
+    """主人这次开口之前，隔了多久没跟她说话（返回上次时间, 间隔秒）。"""
+    now = time.time() if now is None else now
+    times = [at for at, r in _read_turns(now) if str(r.get("user") or "").strip()]
+    if not times:
+        return None
+    if len(times) == 1:
+        gap = now - times[-1]
+        return (times[-1], gap) if gap > session_gap else None
+    start = times[-1]
+    prev = None
+    for t in reversed(times[:-1]):
+        if start - t > session_gap:
+            prev = t
+            break
+        start = t
+    if prev is None:
+        return None
+    return prev, start - prev
+
+
 def chat_timeline(now=None, limit=8):
     """最近几条真实对话的时间表（只给时间+谁，不给内容）。"""
     now = now if now is not None else time.time()
@@ -255,6 +276,11 @@ def now_line(now=None, sat=None, timeline=False):
     la = last_user_at()
     if la:
         parts.append("距上一条主人消息：%s（%s）。" % (format_gap(now - la), abs_time(now, la)))
+        if timeline:
+            vg = visit_gap(now)
+            if vg and vg[1] >= 6 * 3600:
+                parts.append("主人这次来之前隔了 %s 没跟你说话（上次是%s）。" % (
+                    format_gap(vg[1]), abs_time(now, vg[0])))
     else:
         parts.append("你还没怎么和主人说过话。")
     if timeline:

@@ -642,7 +642,9 @@ def retrieve(q, speaker=None, now=None, topk=3, budget=180):
     rows = [r for r in all_rows if r.get("kind") != "before"]
     days = [r for r in _events() if r.get("kind") == "day"]
     want_photo = any(k in u for k in PHOTO_Q) or (
-        any(k in u for k in ("给我看", "发过", "看过")) and "画" not in u)
+        any(k in u for k in ("给我看", "发过", "看过"))
+        and re.search(r"照片|图片|相片|拍的|拍过|拍的吗|拍的呢", u)
+        and "画" not in u)
     want_out = any(k in u for k in OUT_Q)
     if want_out and re.search(
             r"(?:主人|他).{0,6}(?:要|想|得|去|准备)?(?:出去|出门|离开|上班)|"

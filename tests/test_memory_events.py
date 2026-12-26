@@ -121,6 +121,16 @@ class RetrieveTest(Base):
         self.assertEqual(cov, "ok")
         self.assertTrue(any("没有跟主人出去过" in x for x in items))
 
+    def test_look_kan_without_photo_cue_is_not_photo_route(self):
+        self._seed()
+        for q in ("主人和我一起看过海上的月亮吗？",):
+            items, cov, meta = ME.retrieve(q, speaker="小鲸", now=self.now)
+            joined = "\n".join(items)
+            self.assertNotIn("照片", joined, q)
+            self.assertNotIn("看看雪", joined, q)
+        items, cov, meta = ME.retrieve("给我看看你拍的吗", now=self.now)
+        self.assertIn("看看雪", "\n".join(items))
+
     def test_no_photo_says_none(self):
         items, cov, meta = ME.retrieve("给你发过照片吗", now=self.now)
         self.assertEqual(cov, "never")

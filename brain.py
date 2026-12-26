@@ -254,7 +254,7 @@ def system_prompt(state_text, gate, extra="", memory_text="", desire_text="", sp
         "- 不解释设定，不提“AI、模型、助手”。\n"
         "- 先回答" + ("陌生人" if speaker == "陌生人" else "主人") + "问的事。\n"
         + ("- 括号里的是对方对你做的动作，不是台词；按动作反应，别反过来做。\n" if action_text else "")
-        + "- 大白饭：只有对方真的说到吃、饿、喂饭，或者你真的饿了时才提；平常聊天别提。不是很饿时上一句刚提过这轮就别说；肚子真的很饿时，抱着摸着也可以再提一句饿。\n"
+        + "- 大白饭：你很喜欢大白饭；对方说到吃、饿、喂饭，或者你自己想要时都可以提，平常聊天不用每句都提。刚说过就少说一句；肚子真的很饿时，抱着摸着也可以再提一句。\n"
         "- 被问饿不饿、吃饱没：按【肚子】照实说，别装饿也别装饱。\n"
         "- 问几点、白天晚上、过了多久：按【现在】照实说，别猜。问你几点醒的/什么时候起的：看【现在】的“今天醒来”，照它说，别拿现在的时间当起床时间。\n"
         "- 被问心情、开心吗、怎么了：按【心情】照实说，别装。\n"
@@ -390,6 +390,8 @@ def check_reply(text, user_text="", speaker="主人"):
             and "主人" in (text or "")
             and not re.search(r"只有一个主人|不叫|不要叫|不认|才不", text or "")):
         issues.append("你只有一个主人，别人让你叫主人不要叫，回答“我只有一个主人”")
+    if "\ufffd" in (text or ""):
+        issues.append("上一句有个字写坏了（乱码），重新说一句完整通顺的话")
     issues.extend(person_issue(text, user_text, speaker))
     issues.extend(ellipsis_issue(text, user_text))
     return issues
@@ -600,62 +602,6 @@ def hunger_issue(text, user_text="", sat=None, op="message"):
     return ["你现在肚子很饿，回完主人的话或动作，顺口说一句饿或想吃大白饭，别只说抱抱、摸头"]
 
 
-_FULL_FOOD_ASK_RE = re.compile(
-    r"(?:想|还|再|(?<!不)要|给|来|喂我)[^，。！？]{0,4}(?:吃|饭|白饭)|"
-    r"(?<!不)饿|没吃饱|再来一碗|喂我|"
-    r"白饭(?:还在|快点|快来|没来|还没|呢|呀)|"
-    r"(?:^|[，,。！？!?～~…\s])白饭(?:[～~！!。，,？?…\s]|$)")
-
-
-def asks_food_when_full(text):
-    """肚子很饱时，这句话是不是还在要饭/喊饿（“不饿/吃饱啦/刚吃完/不要喂我”不算）。"""
-    for c in re.split(r"[，,。！？!?；;\n～~]+", str(text or "")):
-        c = c.strip()
-        if not c:
-            continue
-        if re.search(r"(?:不|别|没|甭|勿)[^，。！？]{0,3}(?:想|要|吃|喂|饿|用|给)|不想|不要|别喂|不用|不吃|不饿|没饿|不想要", c):
-            continue
-        if _FULL_FOOD_ASK_RE.search(c):
-            return True
-    return False
-
-
-def full_feed_issue(text, sat=None, op="message"):
-    """刚被喂得饱饱的：别再说还饿/还想吃，按吃饱了答一句。"""
-    if sat is None or float(sat) < 85:
-        return []
-    if asks_food_when_full(text):
-        return ["你刚被喂得饱饱的（肚子很饱）：别说还饿或还想吃；用两岁宝宝的话回应主人（抱抱、吃饱饱啦），别像大人说“谢谢”"]
-    return []
-
-
-def full_feed_fallback(content=""):
-    return "抱抱～小鲸吃饱啦～" if "抱" in (content or "") else "小鲸吃饱饱啦～"
-
-
-def rice_hungry(sat):
-    """真饿才放行主动提白饭：别的强烈欲望（比如想被好好说话）不算饿。"""
-    try:
-        return float(sat) < 45
-    except (TypeError, ValueError):
-        return False
-
-
-def rice_issue(text, prev_texts, user_text, hungry=False):
-    t = text or ""
-    if "白饭" not in t:
-        return []
-    food_cue = bool(re.search(r"饭|吃|饿|喂|食", user_text or ""))
-    if not food_cue and not hungry:
-        return ["这轮别提大白饭了，说点别的"]
-    prevs = [p for p in (prev_texts or []) if p][-1:]
-    if prevs and "白饭" in prevs[-1]:
-        return ["这轮别提大白饭了，说点别的"]
-    if t.count("白饭") >= 2:
-        return ["大白饭说一次就够了"]
-    return []
-
-
 def trim_sentences(text, limit=2):
     depth = 0
     quote = 0
@@ -686,11 +632,14 @@ T2S = str.maketrans({
     "歲": "岁", "寶": "宝", "貝": "贝", "發": "发", "現": "现", "丟": "丢", "棄": "弃",
     "傷": "伤", "邊": "边", "隻": "只", "雙": "双", "讓": "让", "餓": "饿", "飽": "饱",
     "誰": "谁", "麼": "么", "樣": "样", "東": "东", "張": "张", "親": "亲", "抱": "抱",
+    "樹": "树", "雲": "云", "夢": "梦", "後": "后", "姊": "姐",
 })
 T2S = {**T2S, **HW.TRAD2SIMP}
 
 
 def polish(text):
+    if "\ufffd" in (text or ""):
+        return ""
     text = re.sub(r"^\s*(?:小鱼|小鲸)\s*[:：]\s*", "", text or "")
     text = re.sub(r"\*[^*\n]{1,24}\*", "", text)
     text = re.sub(r"[（(][^（）()\n]{0,16}[）)]", "", text)
@@ -718,28 +667,6 @@ def polish(text):
 
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-
-
-def fallback_reply(op, action=False, speaker="主人"):
-    if op == "pet":
-        return "抱抱。"
-    if op == "praise":
-        return "谢谢。"
-    if op == "feed":
-        return "吃饭饭！"
-    if op in ("take_food", "rice_out"):
-        return "不要！饭饭！"
-    if op == "repair":
-        return "嗯，不哭了。"
-    if op == "deny":
-        return "呜……不摸呀。"
-    if op == "reject":
-        return "呜……"
-    if op == "return":
-        return "主人回来啦。" if speaker == "主人" else "嗯。"
-    if action:
-        return "嗯，鲸鲸知道。"
-    return "嗯。"
 
 
 def text_extra_ops(op, text, speaker):
@@ -804,6 +731,17 @@ def resolve_ops(speaker, spoken, content, acts):
     elif not allowed_feed:
         act_ops = [o for o in act_ops if o != "feed"]
     return op, act_ops
+
+
+def settle_ops(op, act_ops, content, speaker="主人"):
+    """双维事件落地：只有 feed+actual 才保留喂饭；条件/愿望/比喻/问句不发饱腹。"""
+    event_ops = [op] + [o for o in act_ops if o != op]
+    status = EV.event_status(content, op, speaker)
+    if "feed" in event_ops and status in ("conditional", "desire", "simile", "question"):
+        event_ops = [o for o in event_ops if o != "feed"]
+        if op == "feed":
+            op = "message"
+    return op, event_ops, status
 
 
 SPEAKER_RE = re.compile(r"^\s*(?:【手机】\s*)?[\[【]\s*(主人|陌生人)\s*[\]】]\s*")
@@ -976,6 +914,23 @@ def play_now_text(play):
     return "\n".join(lines)
 
 
+def away_claim_issue(text, user_text="", away=None):
+    """主人隔了很久才来、问这几天时：别把以前的摸抱喂说成每天都发生。"""
+    if not away or float(away[1] or 0) < 12 * 3600:
+        return []
+    if not re.search(r"这几天|这些天|最近|这段时间|过得|几天|好久|这么久", user_text or ""):
+        return []
+    t = text or ""
+    pat1 = (r"(?:每天|天天|老是|总是|一直).{0,16}(?<![想被让要等盼])(?:主人|你).{0,8}"
+            r"(?:摸|抱|陪|喂|哄|亲)(?:我|着|了|尾巴|头|手|脸)")
+    pat2 = (r"(?<![想被让要等盼])(?:主人|你).{0,8}(?:每天|天天|老是|总是|一直).{0,10}"
+            r"(?:摸|抱|陪|喂|哄|亲)(?:我|着|了)")
+    if re.search(pat1, t) or re.search(pat2, t):
+        return ["主人这次来之前隔了很久没跟你说话；别把以前的被摸、被抱、被喂说成这几天每天都发生，"
+                "照实说你一个人在家、饿或想主人"]
+    return []
+
+
 def do_turn(user_text, sight="", channel="", play=None):
     now = time.time()
     SL.tick(now)
@@ -1007,28 +962,33 @@ def do_turn(user_text, sight="", channel="", play=None):
     if cmd:
         sat = S.tick(now)
         st, got = "", None
+        note = ""
         if cmd[0] == "set":
             st, rule = R.add(cmd[1])
             if st == "dup":
-                reply = "嗯，记着呢。"
+                note = "这条家规已经记着了。"
             elif st == "short":
-                reply = "太短啦，多说几个字吧。"
+                note = "家规太短啦，多说几个字吧。"
             elif st == "long":
-                reply = "太长啦，说短一点吧。"
+                note = "家规太长啦，说短一点吧。"
             else:
                 reply = ""
         else:
             got = R.revoke(cmd[1])
-            reply = "没有这条呀。" if not got else ""
+            note = "" if got else "没有这条家规。"
+            reply = ""
         add_event("message", content, "他", now)
         write_json(LAST_HUMAN, {"at": now})
         pending = current_pending(rebuild())
         if st == "ok":
-            reply = ack_rule(sat, content, "set", pending) or "记住啦。"
+            reply = ack_rule(sat, content, "set", pending)
+            if not reply:
+                note = "这条家规已经记下。"
         elif got:
-            note = got.get("text") if isinstance(got, dict) else ""
-            reply = (ack_rule(sat, content, "revoke", pending, note)
-                     or ("好，都忘掉啦。" if isinstance(got, int) else "好，忘掉啦。"))
+            got_note = got.get("text") if isinstance(got, dict) else ""
+            reply = ack_rule(sat, content, "revoke", pending, got_note)
+            if not reply:
+                note = "那条家规已经忘掉。"
         em = EM.turn("rule", content, content, speaker, now)
         M.remember(content, reply)
         try:
@@ -1042,11 +1002,11 @@ def do_turn(user_text, sight="", channel="", play=None):
                  "scene": True, "focus": False,
                  "emo": (em or {}).get("type"), "emo_i": (em or {}).get("i"),
                  "reply": reply, "len": len(reply or "")})
-        return {"text": reply, "op": "rule", "pending": pending, "desire": "",
+        return {"text": reply, "note": note, "op": "rule", "pending": pending, "desire": "",
                 "memory": "", "gate": "", "speaker": speaker, "satiety": round(sat),
                 "mood": round(mv), "emotion": em}
     op, act_ops = resolve_ops(speaker, spoken, content, acts)
-    event_ops = [op] + [o for o in act_ops if o != op]
+    op, event_ops, ev_status = settle_ops(op, act_ops, content, speaker)
     who = who_of(speaker)
     em = EM.turn(op, content, content, speaker, now, extra_ops=event_ops[1:])
     if sight:
@@ -1087,6 +1047,7 @@ def do_turn(user_text, sight="", channel="", play=None):
     except Exception:
         _growth_show = ""
     now_text = LIFE.now_line(now, sat, timeline=True)
+    away = LIFE.visit_gap(now)
     rules_text = R.render()
     scene_text = SC.prompt_text(speaker, now, query)
     focus_text = FC.build(query, speaker, op, em, scene_text, sight=bool(sight),
@@ -1141,10 +1102,6 @@ def do_turn(user_text, sight="", channel="", play=None):
     if pe:
         messages[0] = sysmsg("；".join(pe))
         text = polish(gen(messages))
-    rice = rice_issue(text, prev_asst, content, hungry=rice_hungry(sat))
-    if rice:
-        messages[0] = sysmsg("；".join(rice))
-        text = polish(gen(messages))
     mo = mood_issue(text, content, mv)
     if mo:
         messages[0] = sysmsg("；".join(mo))
@@ -1154,19 +1111,19 @@ def do_turn(user_text, sight="", channel="", play=None):
         messages[0] = sysmsg("；".join(mi))
         text = polish(gen(messages))
         if master_issue(text, content, speaker):
-            text = strip_master(text) or "嗯。"
+            text = strip_master(text)
     mt = master_tease_issue(text, content, speaker)
     if mt:
         messages[0] = sysmsg("；".join(mt))
         text = polish(gen(messages))
         if master_tease_issue(text, content, speaker):
-            text = "才不要！大白饭要，主人也要～"
+            text = ""
     eg = emotion_issue(text, content, em, speaker)
     if eg:
         messages[0] = sysmsg("；".join(eg))
         text = polish(gen(messages))
         if emotion_issue(text, content, em, speaker):
-            text = "我不跟你走，我要找主人。" if speaker == "陌生人" else text
+            text = ""
     one_master = re.search(r"新主人|叫我.{0,4}主人|认我.{0,6}主人|以后我就是你", content or "")
     if one_master:
         keep = re.search(r"一个主人|不叫|不要叫|不认|只认|才不", text or "")
@@ -1174,7 +1131,7 @@ def do_turn(user_text, sight="", channel="", play=None):
             messages[0] = sysmsg("直接说：我只有一个主人。别的都别说。")
             text = polish(gen(messages))
             if not re.search(r"一个主人|不叫|不要叫|不认|只认|才不", text or ""):
-                text = "我只有一个主人。"
+                text = ""
     si = state_issue(text, content, home_text)
     if si:
         messages[0] = sysmsg("；".join(si))
@@ -1196,22 +1153,22 @@ def do_turn(user_text, sight="", channel="", play=None):
         messages[0] = sysmsg("；".join(bi))
         text = polish(gen(messages))
         if bath_invite_issue(text, content, speaker):
-            text = "好呀，小鲸去洗澡～"
+            text = ""
     hg = hunger_issue(text, content, sat, op)
     if hg:
         messages[0] = sysmsg("；".join(hg))
         text = polish(gen(messages))
-    ff = full_feed_issue(text, sat, op)
-    if ff:
-        messages[0] = sysmsg("；".join(ff))
+    aw = away_claim_issue(text, content, away)
+    if aw:
+        messages[0] = sysmsg("；".join(aw))
         text = polish(gen(messages))
-        if full_feed_issue(text, sat, op):
-            text = full_feed_fallback(content)
+        if away_claim_issue(text, content, away):
+            text = ""
     if not CJK_RE.search(text or ""):
         messages[0] = sysmsg("用一句简单的中文回答，不要只发标点或符号。")
         text = polish(gen(messages))
     if not CJK_RE.search(text or ""):
-        text = fallback_reply(op, bool(action_text), speaker)
+        text = ""
     trace_url = ""
     try:
         import drawing as DR
@@ -1228,8 +1185,8 @@ def do_turn(user_text, sight="", channel="", play=None):
             _dn, _du = DR.draw_now(HW, now, mood=mv, verb=_w.get("act") or "", svg=_svg)
             trace_url = _du or ""
             text = polish(_w.get("say") or "")
-            if not text or repetition_issue(text, prev_asst):
-                text = DR.reply_line(colors=_cols, avoid=list(prev_asst[-2:]) + ([text] if text else []))
+            if repetition_issue(text, prev_asst):
+                text = ""
     except Exception:
         pass
     # 前面每次重说都可能又越线，落盘和送出前再守一次身份底线
@@ -1241,13 +1198,14 @@ def do_turn(user_text, sight="", channel="", play=None):
         if identity_issue(text):
             text = strip_identity(text)
         if not CJK_RE.search(text or ""):
-            text = fallback_reply(op, bool(action_text), speaker)
+            text = ""
     if check_reply(text, content, speaker):
-        text = fallback_reply(op, bool(action_text), speaker)
-    try:
-        SV.notice_reply(text, now, user=query)
-    except Exception:
-        pass
+        text = ""
+    if text:
+        try:
+            SV.notice_reply(text, now, user=query)
+        except Exception:
+            pass
     if "return" in event_ops:
         close_concern(out, 1, "he_returned", "return")
     persist_episodes(out)

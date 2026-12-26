@@ -446,38 +446,32 @@ class WakeSayTest(unittest.TestCase):
         self.assertIsNone(got)
         self.assertEqual(len(calls), 2)
 
-    def test_play_retries_food_when_full(self):
+    def test_play_start_full_belly_keeps_rice_want(self):
         calls = []
 
-        def fake_call(messages, **kw):
-            calls.append(messages[-1]["content"])
-            if len(calls) == 1:
-                return "dodge|（溅起水花）白饭还没来～|追过来抓我|喊我吃饭|玩"
-            return "dodge|（缩一下）痒！|摸摸头|挠挠下巴|玩"
+        def fake_call(prompt, **kw):
+            calls.append(prompt)
+            return "dodge|（溅起水花）白饭还没来～|追过来抓我|喊我吃饭|玩"
 
         with mock.patch.object(IT, "_state_block", return_value="S"), \
              mock.patch.object(IT, "_last_chat", return_value=None), \
              mock.patch.object(IT.brain, "call_model", side_effect=fake_call):
             got = IT.play_start("tickle", {"belly": 99}, {}, time.time())
-        self.assertIn("痒", got["line"])
-        self.assertEqual(len(calls), 2)
-        self.assertIn("肚子很饱", calls[1])
+        self.assertIn("白饭", got["line"])
+        self.assertEqual(len(calls), 1)
 
-    def test_play_step_retries_food_when_full(self):
+    def test_play_step_full_belly_keeps_rice_want(self):
         calls = []
 
-        def fake_call(messages, **kw):
-            calls.append(messages[-1]["content"])
-            if len(calls) == 1:
-                return "dodge|（甩尾巴）白饭还没来～|摸摸头|挠挠下巴|玩"
-            return "dodge|（躲一下）好痒～|摸摸头|挠挠下巴|玩"
+        def fake_call(prompt, **kw):
+            calls.append(prompt)
+            return "dodge|（甩尾巴）白饭还没来～|摸摸头|挠挠下巴|玩"
 
         with mock.patch.object(IT, "_state_block", return_value="S"), \
              mock.patch.object(IT.brain, "call_model", side_effect=fake_call):
             got = IT.play_step("tickle", [], "你饿吗", {"belly": 99}, {}, time.time())
-        self.assertIn("好痒", got["line"])
-        self.assertEqual(len(calls), 2)
-        self.assertIn("肚子很饱", calls[1])
+        self.assertIn("白饭", got["line"])
+        self.assertEqual(len(calls), 1)
 
     def test_play_food_ok_when_master_offers(self):
         with mock.patch.object(IT, "_state_block", return_value="S"), \
@@ -517,21 +511,18 @@ class ReactRobustTest(unittest.TestCase):
         self.assertEqual(got2["do"], "look")
         self.assertIsNone(IT._parse('{"do":"","line":"主人！"}', ("look", "ignore")))
 
-    def test_react_full_retries_and_does_not_ask_for_food(self):
+    def test_react_full_belly_allows_wanting_rice(self):
         calls = []
 
         def fake(messages, **kw):
             calls.append(messages[-1]["content"])
-            if len(calls) == 1:
-                return '{"do":"nuzzle","line":"（蹭蹭）再给大白饭～"}'
-            return '{"do":"nuzzle","line":"（蹭蹭）吃饱啦～"}'
+            return '{"do":"nuzzle","line":"（蹭蹭）再给大白饭～"}'
 
         with mock.patch.object(IT, "_state_block", return_value="x"), \
              mock.patch.object(IT.brain, "call_model", side_effect=fake):
             got = IT.react("pet", "", {"belly": 90}, {"place": "水里"}, time.time())
-        self.assertEqual(got["line"], "（蹭蹭）吃饱啦～")
-        self.assertEqual(len(calls), 2)
-        self.assertIn("肚子很饱", calls[1])
+        self.assertEqual(got["line"], "（蹭蹭）再给大白饭～")
+        self.assertEqual(len(calls), 1)
 
     def test_draw_words_normalizes_crayon_typo_and_space(self):
         raw = '{"act":"握着 蜡笔笔涂了涂，画了圈圈","say":"画好啦！"}'
@@ -540,20 +531,18 @@ class ReactRobustTest(unittest.TestCase):
         self.assertEqual(w.get("act"), "握着蜡笔涂了涂，画了圈圈")
         self.assertEqual(w.get("say"), "画好啦！")
 
-    def test_react_full_catches_plain_rice_request(self):
+    def test_react_full_keeps_plain_rice_want(self):
         calls = []
 
         def fake(messages, **kw):
             calls.append(messages[-1]["content"])
-            if len(calls) == 1:
-                return '{"do":"dodge","line":"（甩尾巴）白饭还没来～"}'
-            return '{"do":"dodge","line":"（甩甩尾巴）不饿啦～"}'
+            return '{"do":"dodge","line":"（甩尾巴）白饭还没来～"}'
 
-        with mock.patch.object(IT, "_state_block", return_value="x"),              mock.patch.object(IT.brain, "call_model", side_effect=fake):
+        with mock.patch.object(IT, "_state_block", return_value="x"), \
+             mock.patch.object(IT.brain, "call_model", side_effect=fake):
             got = IT.react("pet", "", {"belly": 90}, {"place": "水里"}, time.time())
-        self.assertEqual(got["line"], "（甩甩尾巴）不饿啦～")
-        self.assertEqual(len(calls), 2)
-        self.assertIn("肚子很饱", calls[1])
+        self.assertEqual(got["line"], "（甩尾巴）白饭还没来～")
+        self.assertEqual(len(calls), 1)
 
     def test_clean_say_removes_english_slips(self):
         self.assertEqual(IT._clean_say("主人！要大white饭～"), "主人！要大白饭～")

@@ -54,6 +54,7 @@ HUNGER_CAP = 2
 HUNGER_RE = re.compile(r"饿|白饭|米饭|饭饭|吃饭|吃点|大饭")
 # 她自己想说的话（醒来/换活动时决定的），落在家里这个文件里等着发
 SAY_PENDING = os.path.join(HW.HOME_DIR, "say_pending.json") if HW else ""
+MODEL_OFF = os.path.join(SESS, "model-off")
 
 
 def log(msg):
@@ -94,6 +95,8 @@ def write_life(st, self0=None):
 
 
 def model_up():
+    if os.path.exists(MODEL_OFF):
+        return False
     try:
         url = MODEL.replace("/v1/chat/completions", "/v1/models")
         with urllib.request.urlopen(url, timeout=1.5) as r:
@@ -133,6 +136,8 @@ def call_model(system, user, max_tokens=80, label="life:say"):
 
 
 def clean(s):
+    if "\ufffd" in (s or ""):
+        return ""
     s = re.sub(r"\*[^*\n]{0,24}\*", "", s or "")
     s = re.sub(r"[（(][^（）()\n]{0,20}[）)]", "", s)
     s = re.sub(r"[\[【][^\[\]【】\n]{0,24}[\]】]", "", s)
@@ -180,6 +185,39 @@ def too_similar(text, recent):
     return False
 
 
+_GENERIC_WORDS = ("主人", "你的", "我的", "我们", "你们", "他们", "一个", "什么",
+                  "这个", "那个", "一下", "一会", "一起", "现在", "今天", "明天",
+                  "已经", "没有", "可以", "还是", "就是", "不是", "时候", "起来",
+                  "出来", "回来", "快去", "快回", "快来", "你好", "好呀", "好不", "不好",
+                  "看我", "快看", "来看", "回家", "来嘛", "嘛我", "人快", "我好", "好想",
+                  "我要", "想你", "想主", "陪你", "陪我", "我去", "你去", "这里", "那里")
+_GENERIC_BG = set()
+for _w in _GENERIC_WORDS:
+    _GENERIC_BG.update(_bigrams(_w))
+
+
+def topic_echo(text, recent):
+    """短时间连发同一主题（追光/泡泡/晒太阳…）也算重复；只比对非通用双字词。"""
+    a = _bigrams(text) - _GENERIC_BG
+    if not a:
+        return False
+    for r in recent or []:
+        if a & (_bigrams(r) - _GENERIC_BG):
+            return True
+    return False
+
+
+def time_ok(text, now=None):
+    """夜里别蹦出“晒太阳/早安”这类跟时段明显不符的话。"""
+    now = time.time() if now is None else now
+    hour = time.localtime(now).tm_hour
+    night = hour >= 19 or hour < 5
+    t = str(text or "")
+    if night and re.search(r"太阳|晒太阳|阳光|日头|早上好|早安|上午好", t):
+        return False
+    return True
+
+
 def self_rows():
     rows = []
     try:
@@ -192,7 +230,7 @@ def self_rows():
     return rows
 
 
-def last_self_texts(n=3):
+def last_self_texts(n=12):
     return [r.get("text") or "" for r in self_rows()[-n:]]
 
 
@@ -210,6 +248,14 @@ def should_self_sleep(sleepy, last_user, now):
 def diary_ref_for_onset(onset):
     h = time.localtime(onset).tm_hour
     return onset if h >= 19 else evening_ref(onset - 86400)
+
+
+def diary_target_for_onset(onset):
+    """睡前写日记的参考时刻：21 点前睡着当天还没过完，先不封存当天，等第二天补完整的一天。"""
+    ref = diary_ref_for_onset(onset)
+    if time.localtime(onset).tm_hour < 21 and day_key(ref) == day_key(onset):
+        return evening_ref(onset - 86400)
+    return ref
 
 
 def record_self(text):
@@ -247,7 +293,7 @@ def make_message(reason, now, sat, lonely, sleepy, moodv=None, wants=None, em=No
         picks = "、".join(subjects[:2])
     system = ("你是两岁的小鲸鱼宝宝小鲸，正在自己待着，想给主人发一条手机消息。\n"
               "只写一句话，不超过18个字，两岁宝宝口气；不写动作、括号、旁白；不用大人的客气话；"
-              "不提AI、模型、助手；不要每句都提大白饭（除非真饿）；"
+              "不提AI、模型、助手；不用每句都提大白饭（真饿或想吃时都可以说）；"
               "不要每句都用“想你了”；也可以说正在做什么、想要什么；不用他回复。\n"
               "同一件小事别连着说；最近说过的话只用来避开，不要照着说。\n"
               "对主人的称呼只能是“主人”，不许叫哥哥、姐姐、妈妈、爸爸、叔叔、阿姨。")
@@ -256,7 +302,7 @@ def make_message(reason, now, sat, lonely, sleepy, moodv=None, wants=None, em=No
     if negative:
         system += "\n【情绪】优先：按情绪说这一句，不挑开心的小事，也不装没事；不超过12个字。"
     else:
-        prior = [x for x in last_self_texts(3) if x]
+        prior = [x for x in last_self_texts() if x]
         if prior:
             system += "\n【最近说过｜只避开，不要照说】\n" + " / ".join(prior)
         if day_text:
@@ -288,39 +334,18 @@ def make_message(reason, now, sat, lonely, sleepy, moodv=None, wants=None, em=No
             continue
         if re.search(r"汪汪|喵喵|喵呜", text):
             continue
-        if sat >= 45 and re.search(r"饿|白饭|米饭", text):
-            continue
         if no_food and HUNGER_RE.search(text):
             continue
         if reason == "meal" and re.search(r"(?:吃|饭)[^。！？]{0,4}(?:吗|么|不)", text):
             continue
         if too_similar(text, recent):
             continue
+        if topic_echo(text, recent[-4:]):
+            continue
+        if not time_ok(text, now):
+            continue
         return text
-    fallback = {
-        "morning": "醒啦，主人在不在呀？",
-        "meal": "肚子咕咕叫了，鲸鲸想吃大白饭。",
-        "miss": "想主人了。",
-        "low": "主人……鲸鲸有点闷闷的。",
-        "want": "主人，陪鲸鲸玩一会儿嘛。" if not want or "玩" in (want or "") else
-                ("主人，想让你抱抱鲸鲸。" if "抱" in (want or "") else "主人，跟鲸鲸说说话嘛。"),
-        "small": random.choice(["我在看窗外，亮亮的。", "刚打了个盹。", "主人忙不忙呀？"]),
-    }
-    if negative:
-        typ = em.get("type")
-        target = em.get("target") or ""
-        if typ == "anger":
-            return "哼，主人不理鲸鲸。" if target in ("", "主人") else "鲸鲸有点不开心。"
-        if typ == "wronged":
-            return "鲸鲸有点委屈。" if target in ("", "主人") else "鲸鲸有点不开心。"
-        if typ == "sad":
-            return ("主人……鲸鲸有点难过。" if target in ("", "主人")
-                    else "鲸鲸有点难过。")
-        if typ == "fear":
-            return "主人，鲸鲸有点怕。"
-    if no_food and reason == "meal":
-        return random.choice(["主人，鲸鲸在等你。", "鲸鲸在打盹。", "主人忙完了吗？"])
-    return fallback.get(reason, "想主人了。")
+    return ""  # 模型没生成出来就不发，不替她编话
 
 
 def day_key(now):
@@ -513,12 +538,11 @@ def fallback_diary(now, rows, feeds, owner, turns, homes=None):
         parts.append("吃了%d次饭，%s那次吃得饱饱的。" %
                      (len(feeds), hm(feeds[-1].get("at"))))
     else:
-        parts.append("今天没吃到饭，肚子一直叫。")
+        parts.append("今天没吃到饭。")
     if homes:
         parts.append("在家里%s。" % homes[-1].get("text"))
     if turns and (turns[-1].get("assistant") or "").strip():
         parts.append("最后我说“%s”。" % turns[-1]["assistant"].strip()[:20])
-    parts.append("想贴着主人睡觉。")
     return "".join(parts)
 
 
@@ -565,17 +589,18 @@ def write_diary(now):
     material, feeds, owner = diary_material(now, rows)
     homes = HW.highlights(now, limit=5) if HW else []
     text, src = "", "model"
-    for _ in range(3):
-        try:
-            text = clean_diary(call_model(DIARY_SYSTEM, material + "\n只写日记正文。", max_tokens=1500, label="life:diary"))
-        except Exception as e:
-            log("diary gen fail: %s" % e)
-            text = ""
-        if not diary_ok(text):
-            log("diary rejected len=%d: %s" % (len(text or ""), (text or "")[:40].replace("\n", " ")))
-            text = ""
-            continue
-        break
+    if not os.path.exists(MODEL_OFF):
+        for _ in range(3):
+            try:
+                text = clean_diary(call_model(DIARY_SYSTEM, material + "\n只写日记正文。", max_tokens=1500, label="life:diary"))
+            except Exception as e:
+                log("diary gen fail: %s" % e)
+                text = ""
+            if not diary_ok(text):
+                log("diary rejected len=%d: %s" % (len(text or ""), (text or "")[:40].replace("\n", " ")))
+                text = ""
+                continue
+            break
     if not text:
         src = "fallback"
         text = fallback_diary(now, rows, feeds, owner, turns, homes)
@@ -621,16 +646,39 @@ def write_diary(now):
     return rec
 
 
+def _voice_line(user, label):
+    """语音里的那句话也由她自己生成；模型没接上就不发语音，不替她编。"""
+    system = ("你是两岁的小鲸鱼宝宝小鲸。只写一句你会亲口对主人说的话，不超过18个字，"
+              "两岁宝宝口气；不写动作、括号、旁白；不用大人的客气话；"
+              "不要表情符号或颜文字，文字要能直接念出来；不提AI、模型、助手。")
+    try:
+        text = clean(call_model(system, user, max_tokens=48, label=label))
+    except Exception as e:
+        log("voice gen fail: %s" % e)
+        return ""
+    if not text or len(text) > 30 or not re.search(r"[\u4e00-\u9fff]", text):
+        return ""
+    if re.search(r"AI|模型|助手|哥哥|妈妈|爸爸|叔叔|阿姨|弟弟|妹妹|小鱼|小魚|汪汪|喵喵|喵呜", text):
+        return ""
+    if re.search(r"[\[\]（）()\n\r]", text):
+        return ""
+    return text
+
+
 def sleep_voice(now, st, homes):
     """睡着时留一句晚安语音；只存文件，不自动播放。没有本地 TTS 就不做。"""
+    if os.path.exists(MODEL_OFF):
+        return ""
     if not V or not HW or not V.available():
         return ""
     if st.get("voice_date") == day_key(now):
         return ""
     tail = (homes[-1].get("text") if homes else "") or ""
-    text = "晚安，主人。"
-    if tail:
-        text += "今天" + tail.rstrip("。") + "。"
+    text = _voice_line(
+        "你刚睡下，今天最后一件真实的事：%s。留一句晚安给主人。" % (tail or "今天平平常常"),
+        "life:voice-sleep")
+    if not text:
+        return ""
     name = V.synth(text, "goodnight")
     if not name:
         return ""
@@ -657,6 +705,8 @@ def sleep_voice(now, st, homes):
 
 def home_voice(now, st):
     """白天有真事时喊一声“来看”；一天最多一条，夜里不出声。"""
+    if os.path.exists(MODEL_OFF):
+        return ""
     if not V or not HW or not V.available():
         return ""
     if st.get("voice_date") == day_key(now):
@@ -668,38 +718,19 @@ def home_voice(now, st):
     if not homes:
         return ""
     h = homes[-1]
-    lines = {
-        "home_draw": [
-            ("主人，我画了一张画，快来看。", "喊你来看她画的画"),
-            ("主人，我画好啦，给你看。", "喊你来看画"),
-            ("画画好了，主人来看嘛。", "喊主人来看画"),
-        ],
-        "home_collect": [
-            ("主人，我捡到一块亮亮的石头，给你看。", "喊你来看新捡的石头"),
-            ("主人，我捡到新石头啦，放在架子上了。", "喊你来看架子上的新收藏"),
-            ("快来看，我捡到一块好看的石头。", "喊你来看捡到的石头"),
-        ],
-        "home_wait": [
-            ("主人，门口有我留给你的东西。", "喊你来门口看"),
-            ("主人，我在门口放了一样东西。", "喊你来门口看放的东西"),
-            ("门口有东西给你，来看看嘛。", "喊你来门口"),
-        ],
-        "home_play": [
-            ("主人，我在家里玩，来看看嘛。", "喊你来看她玩"),
-            ("主人，我在水里玩得好开心，来看。", "喊你来看她玩水"),
-            ("来陪我玩一会儿吧，主人。", "喊主人来陪她玩"),
-        ],
-        "home_wake": [
-            ("呜……主人，我醒啦。", "刚醒，轻轻哼了一声"),
-            ("主人，我醒啦，你在吗？", "刚醒，喊了声主人"),
-            ("唔……睡醒了，想主人。", "刚醒，迷迷糊糊叫主人"),
-        ],
-    }
-    pairs = lines.get(h.get("op"))
-    if not pairs:
+    detail = {
+        "home_draw": "你刚画好了一张画，想让主人来看。",
+        "home_collect": "你刚捡到一块新石头，放在架子上了，想让主人来看。",
+        "home_wait": "你在门口给主人留了东西，想让主人来看。",
+        "home_play": "你正在家里玩得开心，想让主人来看。",
+        "home_wake": "你刚睡醒，迷迷糊糊想叫主人。",
+    }.get(h.get("op"))
+    if not detail:
         return ""
-    pair = random.choice(pairs)
-    name = V.synth(pair[0], "call")
+    spoken = _voice_line(detail + "对主人喊一句，只写你会亲口说的话。", "life:voice-home")
+    if not spoken:
+        return ""
+    name = V.synth(spoken, "call")
     if not name:
         return ""
     url = "/home/traces/" + name
@@ -708,7 +739,7 @@ def home_voice(now, st):
         "at": now, "ts": now, "day": day_key(now), "kind": "events",
         "channel": "home", "source": "life_tick",
         "event_id": "voice-%s-%d" % (day_key(now), int(now)),
-        "op": "home_voice", "who": "小鲸", "verbatim": pair[1],
+        "op": "home_voice", "who": "小鲸", "verbatim": spoken,
         "place": home.get("place"), "doing": home.get("doing"),
         "holding": home.get("holding"), "trace_url": url,
     }
@@ -723,6 +754,34 @@ def home_voice(now, st):
     return url
 
 
+def recent_wake(now, within=600):
+    """刚醒来的一小段静默期：别刚醒几秒就主动刷消息。"""
+    try:
+        st = SL.get(now)
+        if st.get("asleep"):
+            return False
+        wa = float(st.get("wake_at") or 0)
+        return bool(wa and 0 <= now - wa < within)
+    except Exception:
+        return False
+
+
+def morning_window(now):
+    """早安只在 7:10–10:00 且她确实刚醒（2 小时内）时才发，免得 5 点醒来 8 点还说“我起来了”。"""
+    lt = time.localtime(now)
+    mins = lt.tm_hour * 60 + lt.tm_min
+    if not (7 * 60 + 10 <= mins < 10 * 60):
+        return False
+    try:
+        st = SL.get(now)
+        if st.get("asleep"):
+            return False
+        wa = float(st.get("wake_at") or 0)
+        return bool(wa and now - wa <= 2 * 3600)
+    except Exception:
+        return False
+
+
 def decide_reason(st, now, sat, lonely, moodv=62, wants=None):
     lt = time.localtime(now)
     mins = lt.tm_hour * 60 + lt.tm_min
@@ -732,7 +791,7 @@ def decide_reason(st, now, sat, lonely, moodv=62, wants=None):
     def cool(reason, hours):
         return now - float(rat.get(reason) or 0) >= hours * 3600
 
-    if 7 * 60 + 10 <= mins < 10 * 60 and not flags.get("morning"):
+    if 7 * 60 + 10 <= mins < 10 * 60 and not flags.get("morning") and morning_window(now):
         return "morning"
     meal = S.meal_name(now)
     if meal and sat < 45 and not flags.get("meal_" + meal):
@@ -791,7 +850,7 @@ def queue_say(text, now=None):
 def _stale_pending_say(text, sat, now):
     """排队期间情况变了：饱了就不再发旧的“好饿”，主人在场就不再发“快回家”。"""
     t = str(text or "")
-    if re.search(r"饿|大白饭|白饭|饭饭|吃饭|想吃|咕咕", t) and sat is not None and float(sat) >= 45:
+    if re.search(r"好饿|很饿|饿死|饿了|肚子饿|咕咕|肚子.{0,3}叫", t) and sat is not None and float(sat) >= 45:
         return True
     try:
         if HW is not None:
@@ -834,8 +893,10 @@ def _send_her_own_say(st, now, dry=False, sat=None):
         last_at = float(st.get("last_self_at") or 0)
     if last_at and now - last_at < MIN_GAP:
         return "wait(her-own): %s" % str(items[0].get("text") or "")[:40]
-    while items and too_similar(str(items[0].get("text") or ""), last_self_texts(3)):
-        log("say skip (similar): %s" % items[0].get("text"))
+    while items and (too_similar(str(items[0].get("text") or ""), last_self_texts())
+                     or topic_echo(str(items[0].get("text") or ""), last_self_texts(4))
+                     or not time_ok(str(items[0].get("text") or ""), now)):
+        log("say skip (similar/time): %s" % items[0].get("text"))
         items.pop(0)
     if not items:
         if not dry:
@@ -866,7 +927,7 @@ def tick_once(dry=False, force_send=False):
         st["diary_date"] = st.get("diary_date") or ""
     self0 = int(st.get("self_count") or 0)
     sleep_st = SL.tick(now)
-    sat = S.peek(now)
+    sat = S.tick(now)
     sleepy = LIFE_M.sleepiness(now)
     last_user = LIFE_M.last_user_at()
     # 主人刚跟她说过话：后台的生成（自言自语/日记）先别抢 4B，留到静下来再做。
@@ -910,7 +971,7 @@ def tick_once(dry=False, force_send=False):
     if asleep:
         onset = float(sleep_st.get("at") or now)
         if st.get("sleep_seen_at") != onset and not owner_recent:
-            ref = diary_ref_for_onset(onset)
+            ref = diary_target_for_onset(onset)
             target_day = day_key(ref)
             ok = target_day in diary_dates()
             if not ok:
@@ -950,10 +1011,11 @@ def tick_once(dry=False, force_send=False):
         G.daily(now, dry=dry)
     except Exception as e:
         log("self/growth fail: %s" % e)
-    say_log = "" if owner_recent else _send_her_own_say(st, now, dry=dry, sat=sat)
+    just_woke = (not asleep) and recent_wake(now, 600)
+    say_log = "" if (owner_recent or just_woke) else _send_her_own_say(st, now, dry=dry, sat=sat)
     if say_log:
         send_log = say_log
-    if not asleep:
+    if not asleep and (force_send or not just_woke):
         # 主动消息
         last_self = float(st.get("last_self_at") or 0)
         last_try = float(st.get("last_try_at") or 0)
@@ -984,8 +1046,13 @@ def tick_once(dry=False, force_send=False):
                         log("home text fail: %s" % e)
                 text = make_message(reason, now, sat, lonely, sleepy, moodv, want_texts,
                                     em, day_text, no_food=no_food, home_text=home_text)
-                send_log = "would-send(%s): %s" % (reason, text)
-                if not dry:
+                if not text:
+                    send_log = "skip(no-speech): %s" % reason
+                    if not dry:
+                        st["last_try_at"] = now
+                else:
+                    send_log = "would-send(%s): %s" % (reason, text)
+                if text and not dry:
                     st["last_try_at"] = now
                     try:
                         record_self(text)

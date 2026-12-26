@@ -747,7 +747,9 @@ def _apply_plan(st, plan, ctx, now, rng, dry=False):
 
 
 def _greet_if_needed(st, ctx, now, rng):
-    """主人很久没来又刚出现：她可以到门口，但不必甜。"""
+    """主人很久没来又刚出现：她可以到门口，但不必甜。睡着时别蹦到门口。"""
+    if ctx.get("asleep"):
+        return ""
     last = _float(st.get("master_seen_at"), 0)
     if ctx["master_here"] and ctx["last_human"] > 0 and last > 0 and ctx["last_human"] - last > 6 * 3600:
         st["master_seen_at"] = ctx["last_human"]
@@ -999,7 +1001,8 @@ def sanitize_her_line(line):
 
 
 BATH_REFUSE_RE = re.compile(
-    r"不(?:想|要|太|爱)?(?:去|洗)|不洗|不想去|不要|不去|才不|别(?:洗|放|碰|弄|抱)|讨厌洗|没门")
+    r"不(?:想|要|太|爱)?(?:去|洗)|不洗|不想去|不要|不去|才不|别(?:洗|放|碰|弄|抱)|讨厌洗|没门|"
+    r"水.{0,3}(?:凉|冷|烫)|好凉|太凉|有点凉|怕水|先不|等一?下|等会|待会|先看|想先|先玩")
 FACT_PROMPT_TTL = 90 * 60   # 事实注入时效：最近 90 分钟真实发生在她身上的事
 MANUAL_FACT_TTL = 3 * 3600  # 主人亲手写的事实：默认注入 3 小时（可用 ttl_min 改）
 
@@ -2126,7 +2129,7 @@ def tick_once(dry=False, now=None):
         changed = True
         verb = inbox_events[-1].get("verbatim") or ""
 
-    greet = _greet_if_needed(st, ctx, now, _rng(bucket + "-greet"))
+    greet = "" if ctx.get("asleep") else _greet_if_needed(st, ctx, now, _rng(bucket + "-greet"))
     if greet:
         events.append(_event(st, now, bucket, "home_greet", greet))
         if not verb:

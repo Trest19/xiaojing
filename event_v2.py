@@ -77,10 +77,18 @@ PERMISSION_RE = re.compile(
     r"她[^。！？]{0,12}(?:可以|能|会|也是|是)[^。！？]{0,6}(?:喂|给)|"
     r"(?:可以|以后|能|会)[^。！？]{0,4}(?:喂|给)")
 PREF_Q_RE = re.compile(r"喜不喜欢|好不好吃|好吃吗|香不香|够不够")
+FEED_ASK_RE = re.compile(r"好不好|好吗|行吗|行不行|可以吗|可不可以|要不要|想不想|吃不吃|能不能|愿不愿意")
+FEED_DESIRE_RE = re.compile(r"(?:想|爱|喜欢|馋|盼)[^。！？]{0,4}吃")
 # 未来、叙述、假设、数量：都不是“现在就喂/现在就抱”
-FUTURE_RE = re.compile(r"明天|以后|下次|待会|等会|回头|改天|将来|奖励|等[^。！？]{0,8}(?:来|到|回)")
+FUTURE_RE = re.compile(r"明天|以后|下次|待会|等会|等一会儿|等一会|回头|改天|将来|奖励|晚点|晚一点|晚些|稍后|过会儿|过一会儿|过一会|过一阵|过几天|等[^。！？]{0,8}(?:来|到|回)")
 META_RE = re.compile(r"已经|刚才|昨天|之前|上次|管够|管饱|有的是|就知道")
 HYP_RE = re.compile(r"会(?:撑|吃坏|难受|不消化)")
+COND_OFFER_RE = re.compile(
+    r"(?:如果|要是|只要|若)[^。！？]{0,12}(?:就|才|再|给|喂)|"
+    r"(?:抱|摸|亲|拍|叫|说|唱|跳|过来|答应|听话|乖|吃完|睡醒|起来)"
+    r"[^。！？]{0,10}(?:就|才|再)[^。！？]{0,8}(?:给|喂|吃|饭|大白饭|白饭)|"
+    r"先[^。！？]{0,10}再[^。！？]{0,8}(?:给|喂)[^。！？]{0,8}(?:吃|饭)|"
+    r"(?:就|才)[^。！？]{0,6}(?:给|喂)你[^。！？]{0,6}(?:吃|饭)")
 
 
 def _has_cjk(s):
@@ -104,6 +112,22 @@ def is_question(t):
     if re.search(r"怎么办$", t):
         return True
     return False
+
+
+def _leading_feed(t, rx=None):
+    """问句前面那几段是不是明确在喂饭（保留逗号，别把“来，吃饭”拆散）。"""
+    rx = rx or EXPLICIT_FEED_RE
+    parts = re.split(r"([，,。！？!?；;]+)", t or "")
+    prefix = ""
+    for i in range(0, len(parts), 2):
+        c = parts[i].strip()
+        sep = parts[i + 1] if i + 1 < len(parts) else ""
+        if not c:
+            continue
+        if is_question(c) or "?" in sep or "？" in sep:
+            break
+        prefix += c + sep
+    return bool(prefix and rx.search(prefix))
 
 
 def pet_in(t):
@@ -144,7 +168,7 @@ def sem_op(t, family=None, speaker="主人"):
     except Exception:
         return None
     props = [p for p in props if not p["aside"]]
-    # 离开只认主人/小鲸（或无主语）的命题：*走了/那走 不算谁离开
+    # 离开只认主人/小鲸（或无主语）的命题：*走了/那走/姐姐带你去* 不算谁离开
     lv = [p for p in props if p["pred"] == "leave"
           and p.get("agent") in ("主人", "小鲸", None)]
     if lv:
@@ -160,7 +184,11 @@ def sem_op(t, family=None, speaker="主人"):
         return None
     fd = [p for p in props if p["pred"] == "feed"]
     if fd:
-        if PERMISSION_RE.search(t) or any(p["correction"] for p in fd):
+        if (re.search(r"(?:想|爱|喜欢|馋|盼)[^。！？]{0,4}吃", t)
+                and not re.search(r"喂|给|端|盛|拿|开饭|来[，,]?\s*(?:宝宝|小鲸|鲸鲸)?\s*吃", t)):
+            # “还想吃东西啊/想吃大白饭”是想吃（愿望），不是已经在喂
+            return "message"
+        if COND_OFFER_RE.search(t) or PERMISSION_RE.search(t) or any(p["correction"] for p in fd):
             return "message"
         if any(p["comment"] for p in fd):
             return "message"
@@ -198,6 +226,37 @@ def sem_op(t, family=None, speaker="主人"):
     return None
 
 
+def _ai_feed_candidate(t, speaker="主人"):
+    """规则落到普通 message 时，只有带吃/饭字眼且不是明显是非/条件/愿望/比喻的句子才交给 CPU 小判别器。"""
+    if speaker == "陌生人":
+        return False
+    t = t or ""
+    if not re.search(r"吃|饭|喂|餐|零食|饼干|点心|粥|果|奶", t):
+        return False
+    if is_question(t) or COND_OFFER_RE.search(t) or FUTURE_RE.search(t) or HYP_RE.search(t):
+        return False
+    if FEED_DESIRE_RE.search(t) or SEM.SIMILE_FOOD_RE.search(t) or NO_EAT_RE.search(t):
+        return False
+    return True
+
+
+def _ai_event_candidate(t, speaker="主人"):
+    """规则落到普通 message 后，只有带动作/情绪词、且不是问句/条件/愿望的句子才交给多事件小判别器。"""
+    if speaker == "陌生人":
+        return False
+    t = t or ""
+    if not re.search(r"摸|抱|搂|亲|拍|戳|蹭|揉|举|贴|走|出门|上班|离开|撤|忙|"
+                     r"笨|傻|坏|土豆|笑死|乖|棒|厉害|可爱|漂亮|聪明|"
+                     r"对不起|抱歉|原谅|委屈|哭|生气|难过|伤心|陪|玩|游戏|藏|猫猫|捉迷藏|"
+                     r"饭|吃|喂|抢|端走|拿走|没收", t):
+        return False
+    if is_question(t) or COND_OFFER_RE.search(t) or FUTURE_RE.search(t) or HYP_RE.search(t):
+        return False
+    if re.search(r"(?:想|爱|喜欢|希望|盼)[^。！？]{0,4}(?:摸|抱|亲|拍|戳|蹭|揉|玩)", t):
+        return False
+    return True
+
+
 def classify_spoken(t, speaker="主人"):
     if not t or not _has_cjk(t):
         return "message", "rule"
@@ -210,8 +269,11 @@ def classify_spoken(t, speaker="主人"):
     op = sem_op(t, "leave", speaker)
     if op:
         return op, "sem"
-    if LEAVE_RE.search(t):
-        return "leave", "rule"
+    lm = LEAVE_RE.search(t)
+    if lm:
+        prev = t[lm.start() - 1:lm.start()]
+        if not (prev in "抢拿端收没带" and lm.group() in ("走", "走了", "走啦")):
+            return "leave", "rule"
     if TAKE_FOOD_RE.search(t):
         return "take_food", "rule"
     if NO_FEED_RE.search(t):
@@ -220,16 +282,21 @@ def classify_spoken(t, speaker="主人"):
         # “吃掉小鲸/吃你一口”是逗着玩，不是喂饭
         return "message", "rule"
     if EXPLICIT_FEED_RE.search(t):
-        if PERMISSION_RE.search(t):
+        if COND_OFFER_RE.search(t) or FUTURE_RE.search(t) or HYP_RE.search(t) or PERMISSION_RE.search(t):
             return "message", "rule"
         if is_question(t) and not PREF_Q_RE.search(t):
-            return "message", "rule"
+            # 整句带了问句（如“给你吃大白饭，这几天怎么样呀”）时，前半明确在喂饭仍算喂饭；
+            # 但“给你吃大白饭，好吗/要不要”是在问，不算已经喂了；“再吃点？”也不算。
+            if FEED_ASK_RE.search(t) or not _leading_feed(t, EXPLICIT_FEED_RE):
+                return "message", "rule"
         if NO_EAT_RE.search(t):
             return "message", "rule"
         return "feed", "rule"
     if REPAIR_RE.search(t):
         return "repair", "rule"
     if is_question(t):
+        if not FEED_ASK_RE.search(t) and _leading_feed(t, FEED_RE):
+            return "feed", "rule"
         return "message", "rule"
     if RICE_OUT_RE.search(t):
         if RICE_OUT_NOT_RE.search(t):
@@ -254,7 +321,49 @@ def classify_spoken(t, speaker="主人"):
         if NO_EAT_RE.search(t):
             return "message", "rule"
         return "feed", "rule"
+    if _ai_feed_candidate(t, speaker):
+        try:
+            import event_ai
+            pred = event_ai.predict_feed(t, timeout=0.25)
+        except Exception:
+            pred = None
+        if pred and pred.get("label") and float(pred.get("score") or 0) >= 0.6:
+            return "feed", "ai"
+    if _ai_event_candidate(t, speaker):
+        try:
+            import event_ai
+            pred = event_ai.predict_event(t, timeout=0.25)
+        except Exception:
+            pred = None
+        safe = ("pet", "leave", "tease", "praise", "repair", "play", "take_food", "rice_out")
+        if (pred and pred.get("op") in safe and float(pred.get("score") or 0) >= 0.65
+                and float(pred.get("margin") or 0) >= 0.2):
+            return pred["op"], "ai"
     return "message", "rule"
+
+
+def event_status(text, op="message", speaker="主人"):
+    """事件双维里的状态维：actual_action / conditional / desire / simile / question / past / statement。"""
+    t = text or ""
+    if op == "feed":
+        if COND_OFFER_RE.search(t) or FUTURE_RE.search(t) or HYP_RE.search(t) or FEED_ASK_RE.search(t):
+            return "conditional"
+        if FEED_DESIRE_RE.search(t) and not EXPLICIT_FEED_RE.search(t):
+            return "desire"
+        if SEM.SIMILE_FOOD_RE.search(t) and not EXPLICIT_FEED_RE.search(t):
+            return "simile"
+        return "actual_action"
+    if COND_OFFER_RE.search(t) or FUTURE_RE.search(t) or HYP_RE.search(t):
+        return "conditional"
+    if FEED_DESIRE_RE.search(t) and not EXPLICIT_FEED_RE.search(t):
+        return "desire"
+    if SEM.SIMILE_FOOD_RE.search(t) and re.search(r"大白饭|白饭|米饭|饭饭", t):
+        return "simile"
+    if is_question(t):
+        return "question"
+    if re.search(r"已经|刚才|昨天|上次|以前", t):
+        return "past"
+    return "statement"
 
 
 def classify(text, want_model=False, speaker="主人"):
@@ -270,7 +379,8 @@ def classify(text, want_model=False, speaker="主人"):
         if o != "message" and o not in events:
             events.append(o)
     return {"spoken": spoken, "acts": acts, "main": main, "act_ops": act_ops,
-            "events": events, "source": source}
+            "events": events, "source": source,
+            "status": event_status(spoken, main, speaker)}
 
 
 def split_actions(text):

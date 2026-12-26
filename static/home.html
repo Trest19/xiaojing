@@ -37,6 +37,9 @@
   .now{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
   .now:before{content:"";width:6px;height:6px;border-radius:50%;background:#4c9c6a;box-shadow:0 0 0 3px rgba(76,156,106,.18)}
   .now.bad:before{background:#c0695b;box-shadow:0 0 0 3px rgba(192,105,91,.18)}
+  .refresh{border:0;background:rgba(255,255,255,.55);color:#25485b;border-radius:999px;
+    padding:5px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+  .refresh:hover{background:#fff}
   .awake{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted)}
   .awake select{font:inherit;font-size:12px;color:#25485b;border:0;border-radius:999px;
     background:rgba(255,255,255,.55);padding:4px 8px;max-width:9.2em;cursor:pointer}
@@ -366,6 +369,7 @@
       <select id="awakeGear" aria-label="醒着档位"></select>
     </div>
     <div class="now" id="now">正在看</div>
+    <button class="refresh" id="refreshBtn" type="button" onclick="location.reload()" aria-label="刷新页面">刷新</button>
   </div>
 
   <div class="tank" id="tank" data-place="水里">
@@ -922,7 +926,13 @@
       if (x.j.asleep) { playStepTries = 0; renderPlay(null); actSay("她睡着了。"); return; }
       if (x.j.waking) {
         playStepTries += 1;
-        if (playStepTries > 40) { actSay("她还没缓过来，等会儿再试。"); return; }
+        if (playStepTries > 2) {
+          playStepTries = 0;
+          playLine.textContent = (playState.her && playState.her.line) || "（她看看你，等你先动）";
+          Array.prototype.forEach.call(playOpts.querySelectorAll("button"), function(b){ b.disabled = false; });
+          actSay("她刚刚没接上，再点一次试试。");
+          return;
+        }
         actSay("她揉揉眼睛，缓一下……");
         playLine.textContent = "她揉揉眼睛……";
         setTimeout(function(){ if (playState && playState.id === sid) playStep(t); }, 3000);
@@ -1247,11 +1257,11 @@
   }
   function talkCheckReady(){
     fetch("/api/ready").then(function(r){ return r.json(); }).then(function(d){
-      talkReady = !!d.model;
-      talkStatus.textContent = talkReady ? "醒着，在听" : "还在醒过来…";
+      talkReady = !!d.model || !!d.off;
+      talkStatus.textContent = d.model ? "醒着，在听" : (d.off ? "睡着呢，发消息会叫醒她" : "还在醒过来…");
       talkInput.disabled = !talkReady;
       talkSend.disabled = !talkReady || talkBusy;
-      if (!talkReady && talkActive) setTimeout(function(){ if (talkActive) talkCheckReady(); }, 2500);
+      if (!d.model && !d.off && talkActive) setTimeout(function(){ if (talkActive) talkCheckReady(); }, 2500);
     }).catch(function(){
       talkReady = false;
       talkStatus.textContent = "还在醒过来…";
@@ -1293,13 +1303,18 @@
     }
     chatTry(0).then(function(x){
       tip.remove();
-      if (x.ok) talkBubble("her", x.j.reply, x.j.trace || null);
-      else if (x.status === 503) talkBubble("her", "呜……还没醒过来，等一下再叫我。");
-      else talkBubble("her", "呜……我卡了一下，再说一遍？");
+      if (x.ok) {
+        if (x.j.reply) talkBubble("her", x.j.reply, x.j.trace || null);
+        else if (x.j.trace) talkBubble("her", "", x.j.trace);
+        else if (x.j.note) talkNote("状态", x.j.note);
+        else talkNote("状态", "她这次啥也没说。");
+      }
+      else if (x.status === 503) talkNote("状态", "她还在醒过来，这次没说话。");
+      else talkNote("状态", "她这次没说话（卡了一下，再试一次）。");
       pollState();
     }).catch(function(){
       tip.remove();
-      talkBubble("her", "呜……没连上。");
+      talkNote("状态", "她这次没说话（没连上）。");
     }).then(function(){
       talkBusy = false;
       talkInput.disabled = !talkReady;
@@ -1458,7 +1473,7 @@
           talkPhoto.classList.remove("hide");
           talkInput.focus();
         })
-        .catch(function(){ talkBubble("her", "呜……图片没接住。"); });
+        .catch(function(){ talkNote("状态", "图片没接住。"); });
       return;
     }
   });

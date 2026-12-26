@@ -281,11 +281,10 @@ class ActionTest(unittest.TestCase):
         self.assertFalse(brain.check_reply("主人好看。", "我好看吗"))
         self.assertFalse(brain.check_reply("好玩！", "好玩吗"))
 
-    def test_degenerate_reply_falls_back_to_chinese(self):
+    def test_degenerate_reply_no_fake_fallback(self):
         import brain
         self.assertFalse(brain.CJK_RE.search("! !"))
-        self.assertEqual(brain.fallback_reply("praise"), "谢谢。")
-        self.assertEqual(brain.fallback_reply("message", action=True), "嗯，鲸鲸知道。")
+        self.assertFalse(hasattr(brain, "fallback_reply"))
 
 
 class HistoryTest(unittest.TestCase):
@@ -1640,11 +1639,7 @@ class SpeakerFixTest(unittest.TestCase):
             self.assertEqual(brain.infer_op(text, "陌生人"), "feed", text)
         self.assertEqual(brain.infer_op("给你盛一碗水"), "message")
         self.assertEqual(brain.polish("好想大饭"), "好想大白饭")
-        self.assertTrue(brain.full_feed_issue("想吃大白饭～", 94, "feed"))
-        self.assertTrue(brain.full_feed_issue("哦，要大白饭！", 100, "feed"))
-        self.assertEqual(brain.full_feed_issue("吃饱啦。", 94, "feed"), [])
-        self.assertEqual(brain.full_feed_issue("不饿了，谢谢。", 100, "feed"), [])
-        self.assertEqual(brain.full_feed_issue("想吃大白饭～", 50, "feed"), [])
+        self.assertFalse(hasattr(brain, "full_feed_issue"))
 
     def test_lively_tone_guards_do_not_force_flat_periods(self):
         import brain
@@ -1705,17 +1700,17 @@ class SpeakerFixTest(unittest.TestCase):
         self.assertEqual(brain.polish("嗯！半片叶，我藏了好久～"), "嗯！半片叶子，我藏了好久～")
         self.assertEqual(brain.polish("举着半片子叶，舉高"), "举着半片叶子，举高")
 
-    def test_full_belly_blocks_plain_rice_in_chat_message(self):
-        import brain
-        for t in ("可是主人～白饭还在～", "白饭～还有贝壳！", "（甩尾巴）白饭还没来～"):
-            self.assertTrue(brain.asks_food_when_full(t), t)
-        self.assertTrue(brain.full_feed_issue("可是主人～白饭还在～", 99, "message"))
-        self.assertTrue(brain.full_feed_issue("白饭～还有贝壳！", 99, "message"))
-        self.assertEqual(brain.full_feed_issue("不饿了，刚刚吃完大白饭了～", 99, "message"), [])
-        self.assertEqual(brain.full_feed_issue("不要白饭，谢谢。", 99, "message"), [])
-        self.assertEqual(brain.full_feed_issue("吃饱啦～", 99, "message"), [])
-        for t in ("不想吃", "不要喂我", "别喂我", "不想要白饭"):
-            self.assertFalse(brain.asks_food_when_full(t), t)
+    def test_full_belly_is_fact_not_rice_prohibition(self):
+        import brain, satiety
+        self.assertFalse(hasattr(brain, "full_feed_issue"))
+        self.assertFalse(hasattr(brain, "asks_food_when_full"))
+        p = satiety.prompt_text(99)
+        self.assertIn("饱", p)
+        self.assertNotIn("别", p)
+        self.assertNotIn("不要", p)
+        self.assertEqual(brain.infer_op("小馋鲸，抱一个就给你吃大白饭"), "message")
+        self.assertEqual(brain.infer_op("明天给你大白饭"), "message")
+        self.assertEqual(brain.infer_op("给你大白饭"), "feed")
 
     def test_day_consolidate_target_timing(self):
         import life_tick as LT

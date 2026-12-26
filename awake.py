@@ -233,7 +233,9 @@ def _clean_note(text):
     return s
 
 
-_META_FINAL_RE = re.compile(r"已写入|准备结束|这段醒时|最终输出|想对.{1,8}说\s*[>：:]|^想对.{1,8}说")
+_META_FINAL_RE = re.compile(
+    r"已写入|准备结束|这段醒时|最终输出|想对.{1,8}说\s*[>：:]|^想对.{1,8}说|"
+    r"^(?:想做|去做|想做选项|选项)\s*[:：]|想做选项")
 
 
 def _bad_meta_final(text):
@@ -255,8 +257,11 @@ def parse_reply(raw):
         m = _MARK_RE.match(s)
         if m:
             kind = _mark_kind(m.group(1))
-            val = m.group(2).strip().strip("“”\"「」『』«»<>《》")
+            val = m.group(2).strip()
+            val = val.replace("&lt;", "<").replace("&gt;", ">")
+            val = val.strip("“”\"「」『』«»《》").strip()
             if kind == "recall":
+                val = val.strip("<>").strip()
                 val = _clean_out(val, 120)
                 if not val:
                     continue  # 空查询不搜也不留纸面
@@ -385,12 +390,22 @@ def _send_her_say(text, sess, dry, no_send, now=None):
     if _bad_meta_final(text):
         return {"ok": False, "why": "meta", "text": text}
     try:
+        if not LT.time_ok(text, now):
+            return {"ok": False, "why": "time", "text": text}
+    except Exception:
+        pass
+    try:
         if brain.check_reply(text, "", "主人"):
             return {"ok": False, "why": "gate", "text": text}
     except Exception:
         pass
     try:
-        if LT.too_similar(text, LT.last_self_texts(3)):
+        if LT.too_similar(text, LT.last_self_texts()):
+            return {"ok": False, "why": "similar", "text": text}
+    except Exception:
+        pass
+    try:
+        if LT.topic_echo(text, LT.last_self_texts(4)):
             return {"ok": False, "why": "similar", "text": text}
     except Exception:
         pass
@@ -789,7 +804,6 @@ def run_session(minutes=None, dry=False, no_send=False, clock=None, sleeper=None
                                 continue
                             val = dv
                             break
-                        val = val or "主人～"
                     sess["final_output"] = val
                     actions["最终输出"] = val
             if actions:

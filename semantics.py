@@ -45,6 +45,10 @@ SKIP_NEXT = {
 # “吃”后面直接跟的是活物/人（吃掉小鲸、吃你一口）是逗着玩，不是喂饭
 EAT_PLAY_RE = re.compile(r"吃(?:掉|了|过)?(?:小鲸|鲸鲸|小鱼|宝宝|你|我|他|她|主人|陌生人)")
 FOOD_RE = re.compile(r"饭|粥|面|肉|菜|汤|糖|果|奶|蛋|饼|零食|点心|吃的")
+SIMILE_FOOD_RE = re.compile(
+    r"(?:像|好像|如同|仿佛|似的|跟[^。！？]{0,4}一样|和[^。！？]{0,4}一样)"
+    r"[^。！？]{0,6}(?:大白饭|白饭|米饭|饭饭)|"
+    r"(?:大白饭|白饭|米饭|饭饭)[^。！？]{0,8}(?:一样|似的|那么|这么)")
 
 
 def role_of(tok, speaker):
@@ -94,7 +98,8 @@ def _preds(clause):
             if pred == "leave" and tok in ("走", "走了", "走啦") and prev in "飞跑溜滑飘逃":
                 # “泡泡飞走了/小狗跑走了”不是谁离开
                 continue
-            if pred == "leave" and tok == "走" and (nxt == "饭" or prev in "抢拿端收没带"):
+            if pred == "leave" and tok in ("走", "走了", "走啦") and prev in "抢拿端收没带":
+                # “饭被收走啦/把饭端走了”是拿走饭，不是谁离开
                 continue
             if pred == "leave" and tok == "走" and re.fullmatch(r"那?走", clause):
                 # “那走，带你去玩”是招呼一起走，不是谁离开
@@ -108,6 +113,9 @@ def _preds(clause):
                 if NP_RE.match(rest):
                     # “吃掉小鲸/吃你”是把人当食物逗着玩，不是喂饭
                     continue
+            if pred == "feed" and tok in ("大白饭", "白饭", "米饭", "饭饭") and SIMILE_FOOD_RE.search(clause):
+                # “像大白饭呀/亮晶晶的像大白饭”是比喻，不是喂饭
+                continue
             found.append((m.start(), m.end(), pred, tok))
     found.sort(key=lambda x: (x[0], -(x[1] - x[0])))
     out = []
